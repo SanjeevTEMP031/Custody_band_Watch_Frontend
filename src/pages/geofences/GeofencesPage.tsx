@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
   Checkbox,
   Chip,
   Dialog,
@@ -14,6 +12,8 @@ import {
   DialogTitle,
   FormControl,
   FormControlLabel,
+  IconButton,
+  InputAdornment,
   InputLabel,
   ListItemText,
   MenuItem,
@@ -26,10 +26,29 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material'
-import { AddOutlined, DeleteOutlined, EditOutlined, InfoOutlined, MyLocationOutlined, UndoOutlined } from '@mui/icons-material'
+import {
+  AddOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FenceOutlined,
+  HistoryOutlined,
+  InfoOutlined,
+  MyLocationOutlined,
+  NotificationsNoneOutlined,
+  PauseRounded,
+  PlaceOutlined,
+  PlayArrowRounded,
+  RouteOutlined,
+  SearchOutlined,
+  UndoOutlined,
+  ChevronLeftOutlined,
+  ChevronRightOutlined,
+} from '@mui/icons-material'
 import ApiFeedback from '../../components/common/ApiFeedback'
+import PageHeader from '../../components/common/PageHeader'
 import { useApiData } from '../../hooks/useApiData'
 import { useRealtimeDevices } from '../../hooks/useRealtimeDevices'
 import { mergeDevicesWithFirestore } from '../../lib/firebase'
@@ -48,6 +67,7 @@ import {
   getJourneyRouteAlternatives,
   getJourneyTravelledPath,
   getGeofenceAlerts,
+  getGpsHistory,
   getGeofenceDevices,
   getLatestGpsSnapshot,
   listDevices,
@@ -79,6 +99,8 @@ import {
 } from '../../services/gpsNormalization'
 import GeofenceMap, { type GeofenceDraft, type GeofenceMapLocation } from './GeofenceMap'
 import { startAlertAlarm, stopAlertAlarm } from '../../utils/alertSounds'
+import './geofences.css'
+import { assetAlertTitle } from '../../utils/assetAlerts'
 type AlarmType = 'only_enter' | 'only_out' | 'in_and_out'
 const DEFAULT_GEOFENCE_WATCH_ID = '863758061830955'
 const DEFAULT_ROUTE_CORRIDOR_METERS = 100
@@ -417,6 +439,69 @@ interface AlertTableRow {
   deviation?: boolean
 }
 
+function metersBetween([lat1, lon1]: [number, number], [lat2, lon2]: [number, number]): number {
+  const rad = Math.PI / 180
+  const a = Math.sin(((lat2 - lat1) * rad) / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lon2 - lon1) * rad) / 2) ** 2
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+/** Whether a (lat, lon) point lies inside a circle or polygon geofence. */
+function geofenceContains(fence: Geofence, point: [number, number]): boolean {
+  const polygon = fence.polygon_coordinates ?? []
+  if (String(fence.type ?? 'CIRCLE').toUpperCase() === 'POLYGON' && polygon.length >= 3) {
+    const [y, x] = point
+    let inside = false
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const [yi, xi] = polygon[i]
+      const [yj, xj] = polygon[j]
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+    }
+    return inside
+  }
+  const lat = fence.center_latitude ?? fence.latitude
+  const lon = fence.center_longitude ?? fence.longitude
+  const radius = fence.radius_meters ?? fence.radius_m
+  if (lat == null || lon == null || radius == null) return false
+  return metersBetween([lat, lon], point) <= radius
+}
+
+/**
+ * Short event name for a geofence entry/exit row. The journey's origin and destination circles
+ * are geofences, so their transitions read as asset status events; other fences as inside/outside.
+ */
+function geofenceEventName(
+  alert: Record<string, unknown>,
+  fence: Geofence | undefined,
+  origin: [number, number] | null,
+  destination: [number, number] | null,
+): string {
+  const type = alertType(alert)
+  const text = `${String(alert.title ?? '')} ${String(alert.message ?? '')}`.toUpperCase()
+  const exit = type.includes('EXIT') || type.includes('CLEARED') || (!type && text.includes('OUTSIDE GEOFENCE'))
+  const entry = !exit && (type.includes('ENTRY') || (!type && text.includes('INSIDE GEOFENCE')))
+  if (fence && (entry || exit)) {
+    const atOrigin = origin !== null && geofenceContains(fence, origin)
+    const atDestination = destination !== null && geofenceContains(fence, destination)
+    if (atOrigin || atDestination) {
+      // A fence covering both ends counts as the end nearer its centre.
+      const center: [number, number] | null = fence.center_latitude != null && fence.center_longitude != null
+        ? [fence.center_latitude, fence.center_longitude]
+        : null
+      const isOrigin = atOrigin && (!atDestination || !center || !origin || !destination ||
+        metersBetween(center, origin) <= metersBetween(center, destination))
+      if (isOrigin) return entry ? 'Asset at Origin' : 'Asset Left Origin'
+      return entry ? 'Asset Reached Destination' : 'Asset Left Destination'
+    }
+  }
+  const asset = assetAlertTitle(type)
+  if (asset) return asset
+  if (type.includes('VIOLATION') || type.includes('BREACH')) return 'Geofence Violation'
+  if (exit) return 'Outside Geofence'
+  if (entry) return 'Inside Geofence'
+  return String(alert.title ?? alert.message ?? (type || 'Geofence event'))
+}
+
 function alertDedupeKey(alert: Record<string, unknown>): string {
   const id = alertId(alert)
   if (id) return id
@@ -472,6 +557,111 @@ function verifiedJourneyPoints(value: unknown): JourneyGpsPoint[] {
         }]
       : []
   }).sort((first, second) => first.timestamp - second.timestamp)
+}
+
+/** Matching window along the approved route — mirrors backend route_monitor.match_route_progress. */
+const ROUTE_PROGRESS_LOOKBEHIND_METERS = 60
+const ROUTE_PROGRESS_LOOKAHEAD_METERS = 250
+
+type RouteGeometry = {
+  xy: { x: number; y: number }[]
+  cumulative: number[]
+  total: number
+  toXY: (latitude: number, longitude: number) => { x: number; y: number }
+}
+
+function buildRouteGeometry(route: [number, number][]): RouteGeometry | null {
+  if (route.length < 2) return null
+  const [lat0, lon0] = route[0]
+  const metersPerLat = 111132.9
+  const metersPerLon = 111319.5 * Math.cos(lat0 * Math.PI / 180)
+  const toXY = (latitude: number, longitude: number) => ({
+    x: (longitude - lon0) * metersPerLon,
+    y: (latitude - lat0) * metersPerLat,
+  })
+  const xy = route.map(([latitude, longitude]) => toXY(latitude, longitude))
+  const cumulative = [0]
+  for (let index = 1; index < xy.length; index += 1) {
+    cumulative.push(cumulative[index - 1] + Math.hypot(xy[index].x - xy[index - 1].x, xy[index].y - xy[index - 1].y))
+  }
+  return { xy, cumulative, total: cumulative[cumulative.length - 1], toXY }
+}
+
+/** Distance from a point to the part of the route between `start` and `end` metres along it. */
+function matchRouteWindow(
+  geometry: RouteGeometry,
+  point: { x: number; y: number },
+  start: number,
+  end: number,
+): { distance: number; along: number } {
+  const from = Math.max(0, Math.min(start, geometry.total))
+  const to = Math.max(from, Math.min(end, geometry.total))
+  let best = { distance: Number.POSITIVE_INFINITY, along: from }
+  for (let index = 1; index < geometry.xy.length; index += 1) {
+    const segStart = geometry.cumulative[index - 1]
+    const segEnd = geometry.cumulative[index]
+    const length = segEnd - segStart
+    if (segEnd < from || segStart > to) continue
+    const a = geometry.xy[index - 1]
+    const b = geometry.xy[index]
+    const tMin = length > 0 ? Math.max(0, (from - segStart) / length) : 0
+    const tMax = length > 0 ? Math.min(1, (to - segStart) / length) : 0
+    const raw = length > 0
+      ? ((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) / (length * length)
+      : 0
+    const t = Math.max(tMin, Math.min(tMax, raw))
+    const distance = Math.hypot(point.x - (a.x + t * (b.x - a.x)), point.y - (a.y + t * (b.y - a.y)))
+    if (distance < best.distance) best = { distance, along: segStart + t * length }
+  }
+  return best
+}
+
+/**
+ * Per-fix on-route verdicts using the device's progress along the approved route (same rule as
+ * the backend). A plain "distance to the whole route" check treats a shortcut as on-route when it
+ * passes beside any part of the route — e.g. skipping a loop whose legs run next to the shortcut.
+ * Backend verdicts (journey path points) are kept; the progress is still advanced from them.
+ */
+function routeProgressVerdicts(
+  points: JourneyGpsPoint[],
+  route: [number, number][],
+  toleranceMeters: number | null,
+): { onRoute: boolean | null; distance: number | null }[] {
+  const geometry = toleranceMeters === null ? null : buildRouteGeometry(route)
+  if (!geometry || toleranceMeters === null) {
+    return points.map(point => ({ onRoute: point.onRoute, distance: null }))
+  }
+  let progress: number | null = null
+  let outside = 0
+  let deviationActive = false
+  let previous: { x: number; y: number } | null = null
+  return points.map(point => {
+    const xy = geometry.toXY(point.latitude, point.longitude)
+    const moved = previous ? Math.hypot(xy.x - previous.x, xy.y - previous.y) : 0
+    previous = xy
+    const ahead = Math.max(ROUTE_PROGRESS_LOOKAHEAD_METERS, 3 * moved) + toleranceMeters
+    let match: { distance: number; along: number }
+    if (progress === null) {
+      match = matchRouteWindow(geometry, xy, 0, ahead)
+      if (match.distance > toleranceMeters) match = matchRouteWindow(geometry, xy, 0, geometry.total)
+    } else {
+      match = matchRouteWindow(geometry, xy, progress - ROUTE_PROGRESS_LOOKBEHIND_METERS - toleranceMeters, progress + ahead)
+      if (match.distance > toleranceMeters && deviationActive) {
+        const global = matchRouteWindow(geometry, xy, 0, geometry.total)
+        if (global.distance <= toleranceMeters && global.along >= progress) match = global
+      }
+    }
+    const onRoute = point.onRoute ?? match.distance <= toleranceMeters
+    if (onRoute) {
+      progress = progress === null ? match.along : Math.max(progress, match.along)
+      outside = 0
+      deviationActive = false
+    } else {
+      outside += 1
+      if (outside >= 2) deviationActive = true
+    }
+    return { onRoute, distance: match.distance }
+  })
 }
 
 /**
@@ -589,6 +779,45 @@ function normalizeGeofenceEvaluation(value: unknown): GeofenceEvaluation {
   return { status, zones }
 }
 
+type StatusTone = 'online' | 'offline' | 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+
+function StatusBadge({ tone, children }: { tone: StatusTone; children: ReactNode }) {
+  return <span className={`tg-status tg-status--${tone}`}>{children}</span>
+}
+
+function StatusCell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="gf-status-cell">
+      <span className="gf-status-label">{label}</span>
+      {children}
+    </div>
+  )
+}
+
+function DetailItem({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) {
+  return (
+    <div className="gf-detail">
+      <dt>{label}</dt>
+      <dd className={mono ? 'gf-mono' : undefined}>{children}</dd>
+    </div>
+  )
+}
+
+/** Display-only: turns backend enum strings such as `IN_PROGRESS` into `In progress`. */
+function humanizeStatus(value: string): string {
+  const text = value.replace(/[_-]+/g, ' ').trim().toLowerCase()
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text
+}
+
+function severityTone(severity: string, deviation: boolean): StatusTone {
+  if (deviation) return 'danger'
+  const value = severity.toUpperCase()
+  if (['CRITICAL', 'HIGH', 'EMERGENCY', 'SOS'].includes(value)) return 'danger'
+  if (['MEDIUM', 'WARNING', 'MODERATE'].includes(value)) return 'warning'
+  if (['LOW', 'INFO', 'INFORMATIONAL'].includes(value)) return 'info'
+  return 'neutral'
+}
+
 function GeofencesPage() {
   const [params] = useSearchParams()
   const deviceParam = params.get('device')
@@ -608,7 +837,30 @@ function GeofencesPage() {
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [selectedGeofenceId, setSelectedGeofenceId] = useState<number | string | null>(() => geofenceParam)
+  // Geofences ticked in the table. When any are ticked, the map shows only those (highlighted,
+  // zoomed to fit); when none are ticked it shows every geofence as before.
+  const mapSelectionStorageKey = `tg.geofence.mapSelection.${deviceParam ?? 'all'}`
+  const [mapFenceSelection, setMapFenceSelectionState] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(mapSelectionStorageKey) ?? '[]')
+      return Array.isArray(saved) ? saved.map(String) : []
+    } catch {
+      return []
+    }
+  })
+  // "Show all" pressed: show every geofence even when an approved route would narrow the map.
+  const [showAllFences, setShowAllFences] = useState(false)
+  const setMapFenceSelection = (next: string[]) => {
+    setMapFenceSelectionState(next)
+    setShowAllFences(next.length === 0)
+    try {
+      window.localStorage.setItem(mapSelectionStorageKey, JSON.stringify(next))
+    } catch {
+      // Storage unavailable: the selection just isn't remembered.
+    }
+  }
   const [alertBusyId, setAlertBusyId] = useState<string | null>(null)
+  const [alertPage, setAlertPage] = useState(0)
   const [gpsSnapshotState, setGpsSnapshotState] = useState<{
     deviceKey: string
     snapshot: LatestGpsSnapshot
@@ -664,6 +916,8 @@ function GeofencesPage() {
   const [journeyMonitorError, setJourneyMonitorError] = useState('')
   const [journeyAlerts, setJourneyAlerts] = useState<Record<string, unknown>[]>([])
   const [journeyPathPoints, setJourneyPathPoints] = useState<JourneyGpsPoint[]>([])
+  // Device GPS-history trail for the live map, keyed so stale data from another device/window is ignored.
+  const [deviceTrail, setDeviceTrail] = useState<{ key: string; points: JourneyGpsPoint[] } | null>(null)
   const [playbackIndex, setPlaybackIndex] = useState<number | null>(null)
   const [playbackPlaying, setPlaybackPlaying] = useState(false)
   const [liveMonitoringAlerts, setLiveMonitoringAlerts] = useState<Record<string, unknown>[]>([])
@@ -674,6 +928,8 @@ function GeofencesPage() {
   const routeDeviceKey = useRef('')
   const journeyOwnerDeviceKey = useRef('')
   const routeFitJourneyKey = useRef('')
+  // true = operator picked a past journey from history (stay on it); false = follow the device's journeys.
+  const journeyReviewMode = useRef(false)
   const currentRoute = routeChoices.find(route => route.id === selectedRouteId) ?? null
   const routeOriginReady = routeOriginPosition
     ? routeOriginConfirmed
@@ -783,12 +1039,35 @@ function GeofencesPage() {
     setRouteMessage(`Review the selected ${mode} on the map, then confirm it before finding routes.`)
   }
 
-  const findRouteAlternatives = async () => {
+  const findRouteAlternatives = async (preset?: {
+    origin: [number, number]
+    destination: [number, number]
+    originName: string
+    destinationName: string
+  }) => {
     if (routeBusy || locationSearchBusy || approvedRouteId || pointPickMode) return
     setRouteBusy(true)
     setRouteMessage('')
     setRouteChoices([])
     try {
+      if (preset) {
+        // Endpoints supplied directly (geofence pair): skip the search/confirm steps.
+        const request: RouteAlternativesRequest = {
+          origin_latitude: preset.origin[0],
+          origin_longitude: preset.origin[1],
+          destination_latitude: preset.destination[0],
+          destination_longitude: preset.destination[1],
+          origin_name: preset.originName || null,
+          destination_name: preset.destinationName || null,
+        }
+        const choices = parseRoutes(await getJourneyRouteAlternatives(request), 'route')
+        if (choices.length === 0) throw new Error('The route alternatives API returned no usable route geometry.')
+        setRouteChoices(choices)
+        setSelectedRouteId(choices[0].id)
+        setFitRoutesRequest(current => current + 1)
+        setRouteMessage(`Routes found from ${preset.originName} to ${preset.destinationName}. Pick one and approve it when ready.`)
+        return
+      }
       let origin = routeOriginPosition
       if (origin && !routeOriginConfirmed) {
         setRouteMessage('Review and confirm the selected origin on the map before finding routes.')
@@ -846,6 +1125,31 @@ function GeofencesPage() {
     } finally { setRouteBusy(false) }
   }
 
+  /** Fill Route planning with two geofences (origin → destination) and find routes between their centres. */
+  const routeBetweenFences = (from: Geofence, to: Geofence) => {
+    const origin = getCenter(from)
+    const destination = getCenter(to)
+    if (!origin || !destination) {
+      setRouteMessage('Both geofences need a centre point to plan a route between them.')
+      return
+    }
+    if (approvedRouteId) {
+      setRouteMessage('A route is already approved for this journey. Clear it before planning a new one.')
+      return
+    }
+    setRouteOrigin(from.name)
+    setRouteDestination(to.name)
+    setRouteOriginPosition(origin)
+    setRouteDestinationPosition(destination)
+    setRouteOriginConfirmed(true)
+    setRouteDestinationConfirmed(true)
+    setRouteOriginSuggestions([])
+    setRouteDestinationSuggestions([])
+    setRouteMapFocusPoint(null)
+    setSelectedRouteId('')
+    void findRouteAlternatives({ origin, destination, originName: from.name, destinationName: to.name })
+  }
+
   const approveSelectedRoute = async () => {
     const route = routeChoices.find(item => item.id === selectedRouteId)
     if (!route || !routeOriginPosition || !routeDestinationPosition ||
@@ -875,6 +1179,7 @@ function GeofencesPage() {
       if (journeyId == null) throw new Error('The journey response did not include an ID.')
       await selectJourneyRoute(journeyId, { route_id: route.id, journey_id: String(journeyId), approved_by: 'Administrator' })
       journeyOwnerDeviceKey.current = selectedDeviceId
+      journeyReviewMode.current = false
       setApprovedJourneyId(String(journeyId))
       setApprovedRouteId(route.id)
       setJourneyRecord({
@@ -939,6 +1244,8 @@ function GeofencesPage() {
     setPlaybackIndex(null)
     setPlaybackPlaying(false)
     setJourneyInactive(false)
+    // Picking a journey from history = review it (stay on it); "Monitor active journey" = follow device.
+    journeyReviewMode.current = Boolean(journeyId)
     if (journeyId) {
       journeyOwnerDeviceKey.current = selectedDeviceId
       setApprovedJourneyId(journeyId)
@@ -1270,26 +1577,56 @@ function GeofencesPage() {
     : Number.NaN
   const liveFixLatitude = selectedMapLocation?.latitude ?? null
   const liveFixLongitude = selectedMapLocation?.longitude ?? null
-  // Extend the recorded path to the current live fix so the blue line follows the blue dot
-  // between /path polls instead of lagging behind it.
-  const liveJourneyPath = ((): JourneyGpsPoint[] => {
-    if (!journeyIsLive || !Number.isFinite(liveFixTimestamp) ||
-      liveFixLatitude === null || liveFixLongitude === null) return journeyPathPoints
-    const last = journeyPathPoints[journeyPathPoints.length - 1]
-    if (last && last.timestamp >= liveFixTimestamp) return journeyPathPoints
-    const distance = approvedRoutePoints.length > 1
-      ? distanceFromRouteMeters([liveFixLatitude, liveFixLongitude], approvedRoutePoints)
-      : null
-    const onRoute = distance === null || effectiveToleranceMeters === null
-      ? null
-      : distance <= effectiveToleranceMeters
-    return [...journeyPathPoints, {
-      latitude: liveFixLatitude,
-      longitude: liveFixLongitude,
-      timestamp: liveFixTimestamp,
-      onRoute,
-    }]
+
+  // When the journey actually started (backend sets actual_departure/start_time on start).
+  const journeyRecordFields = (journeyRecord ?? {}) as Record<string, unknown>
+  const journeyStartMs = Date.parse(String(
+    journeyRecordFields.actual_departure ?? journeyRecordFields.start_time ?? journeyRecordFields.created_at ?? '',
+  ))
+  // Trail source (device GPS history, same data as the dashboard / device log):
+  //  - running journey   → every fix since the journey started (live)
+  //  - ended journey     → every fix the backend tagged to that journey (full trip, not just the
+  //                        subset the route monitor stored, which made reviewed journeys look short)
+  //  - no journey        → the last hour (live)
+  const monitoredJourneyId = journeyRecord ? String(journeyRecord.journey_id ?? journeyRecord.id ?? '') : ''
+  const trailMode: 'live-journey' | 'journey' | 'recent' = journeyIsLive && Number.isFinite(journeyStartMs)
+    ? 'live-journey'
+    : journeyRecord && monitoredJourneyId ? 'journey' : 'recent'
+  const liveContext = !journeyRecord || journeyIsLive
+  const showDeviceTrail = Boolean(selectedDeviceId)
+  const trailWindowStartMs = trailMode === 'live-journey' ? journeyStartMs : null
+  const trailKey = `${selectedDeviceId}:${trailMode}:${trailMode === 'journey' ? monitoredJourneyId : trailWindowStartMs ?? 'recent'}`
+  const trailPoints = showDeviceTrail && deviceTrail?.key === trailKey ? deviceTrail.points : []
+
+  // Full travelled path = route-monitor path ∪ device GPS history (same source as the dashboard
+  // trace) ∪ the current live fix, so the blue line follows the blue dot without gaps.
+  const orderedTravelPath = ((): JourneyGpsPoint[] => {
+    const byTime = new Map<number, JourneyGpsPoint>()
+    trailPoints.forEach(point => byTime.set(Math.round(point.timestamp / 1000), point))
+    // Route-monitor points win: they carry the backend's own on-route verdict.
+    journeyPathPoints.forEach(point => byTime.set(Math.round(point.timestamp / 1000), point))
+    if (liveContext && Number.isFinite(liveFixTimestamp) && liveFixLatitude !== null && liveFixLongitude !== null) {
+      const key = Math.round(liveFixTimestamp / 1000)
+      if (!byTime.has(key)) {
+        byTime.set(key, { latitude: liveFixLatitude, longitude: liveFixLongitude, timestamp: liveFixTimestamp, onRoute: null })
+      }
+    }
+    return [...byTime.values()].sort((first, second) => first.timestamp - second.timestamp)
   })()
+  // Progress-aware verdicts for any journey with an approved route (live or reviewed), so the red
+  // deviation path also shows when replaying a completed journey.
+  const canJudgeRoute = Boolean(journeyRecord) && approvedRoutePoints.length > 1 && effectiveToleranceMeters !== null
+  const pathVerdicts = canJudgeRoute
+    ? routeProgressVerdicts(orderedTravelPath, approvedRoutePoints, effectiveToleranceMeters)
+    : orderedTravelPath.map(point => ({ onRoute: point.onRoute, distance: null as number | null }))
+  // New objects (never mutate points held in React state).
+  const liveJourneyPath: JourneyGpsPoint[] = orderedTravelPath.map((point, index) => ({
+    ...point,
+    onRoute: pathVerdicts[index].onRoute,
+  }))
+  // Breadcrumb dots for the map (respects the playback slider).
+  const travelledFixes = (playbackIndex === null ? liveJourneyPath : liveJourneyPath.slice(0, playbackIndex + 1))
+    .map(point => ({ position: [point.latitude, point.longitude] as [number, number], onRoute: point.onRoute, timestamp: point.timestamp }))
   const fullTravelledRoute = liveJourneyPath.map(point => [point.latitude, point.longitude] as [number, number])
   const travelledRoute = playbackIndex === null
     ? fullTravelledRoute
@@ -1299,13 +1636,58 @@ function GeofencesPage() {
     approvedRoutePoints,
     effectiveToleranceMeters,
   )
-  const currentRouteDeviationMeters = journeyIsLive && playbackIndex === null &&
-    selectedMapLocation?.verified && selectedMapLocation.isCurrent &&
-    approvedRoutePoints.length > 1 && effectiveToleranceMeters !== null
-    ? distanceFromRouteMeters([selectedMapLocation.latitude, selectedMapLocation.longitude], approvedRoutePoints)
+  // Distance of the newest fix from the stretch of route the device should be on next.
+  const currentRouteDeviationMeters = canJudgeRoute && journeyIsLive && playbackIndex === null &&
+    selectedMapLocation?.verified && selectedMapLocation.isCurrent && pathVerdicts.length > 0
+    ? pathVerdicts[pathVerdicts.length - 1].distance
     : null
+  // Confirmed like the backend route monitor: the latest TWO fixes must both be outside the
+  // corridor. A single jittery GPS reading no longer flips the marker red / fires the alarm.
+  const latestTwoFixes = liveJourneyPath.slice(-2)
   const currentRouteDeviationActive = currentRouteDeviationMeters !== null &&
-    effectiveToleranceMeters !== null && currentRouteDeviationMeters > effectiveToleranceMeters
+    effectiveToleranceMeters !== null && currentRouteDeviationMeters > effectiveToleranceMeters &&
+    latestTwoFixes.length === 2 && latestTwoFixes.every(point => point.onRoute === false)
+
+  // Poll the device's verified GPS history for the live trail (journey start → now, or the last hour).
+  useEffect(() => {
+    if (!showDeviceTrail || !selectedDeviceId) return
+    const controller = new AbortController()
+    let cancelled = false
+    let inFlight = false
+    const load = async () => {
+      if (cancelled || inFlight) return
+      inFlight = true
+      const byJourney = trailMode === 'journey'
+      const sinceMs = byJourney ? Number.NEGATIVE_INFINITY : trailWindowStartMs ?? Date.now() - 60 * 60 * 1000
+      try {
+        const history = await getGpsHistory(selectedDeviceId, byJourney
+          ? { limit: 2000, journey_id: monitoredJourneyId, signal: controller.signal }
+          : { limit: 1000, start_time: new Date(sinceMs).toISOString(), signal: controller.signal })
+        if (cancelled) return
+        const points = history.flatMap((fix): JourneyGpsPoint[] => {
+          const timestamp = Date.parse(String(fix.recorded_at ?? fix.gps_time ?? ''))
+          if (byJourney && fix.journey_id != null && String(fix.journey_id) !== monitoredJourneyId) return []
+          return Number.isFinite(timestamp) && timestamp >= sinceMs &&
+            Number.isFinite(fix.latitude) && Number.isFinite(fix.longitude)
+            ? [{ latitude: fix.latitude, longitude: fix.longitude, timestamp, onRoute: null }]
+            : []
+        }).sort((first, second) => first.timestamp - second.timestamp)
+        setDeviceTrail({ key: trailKey, points })
+      } catch {
+        // Trail is best-effort; the journey path and live marker still render.
+      } finally {
+        inFlight = false
+      }
+    }
+    void load()
+    // Live trails refresh every 5 s; an ended journey only changes when late fixes are tagged.
+    const timer = window.setInterval(() => void load(), trailMode === 'journey' ? 15000 : 5000)
+    return () => {
+      cancelled = true
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [monitoredJourneyId, selectedDeviceId, showDeviceTrail, trailKey, trailMode, trailWindowStartMs])
 
   // Journey start / end notifications. Detected from the polled journey status so they work for the
   // Start/Complete buttons and for backend auto-start / destination arrival. The event_id matches the
@@ -1359,6 +1741,7 @@ function GeofencesPage() {
     if (routeDeviceKey.current === selectedDeviceId) return
     routeDeviceKey.current = selectedDeviceId
     journeyOwnerDeviceKey.current = ''
+    journeyReviewMode.current = false
     routeFitJourneyKey.current = ''
     setApprovedRouteId(null)
     setApprovedJourneyId(null)
@@ -1422,10 +1805,30 @@ function GeofencesPage() {
       if (cancelled || inFlight) return
       inFlight = true
       try {
-        const journey = approvedJourneyId && journeyOwnerDeviceKey.current === selectedDeviceId
+        let journey = approvedJourneyId && journeyOwnerDeviceKey.current === selectedDeviceId
           ? await getJourney(approvedJourneyId)
           : await getActiveJourney(selectedDeviceId)
         if (cancelled) return
+        // Following the device (not reviewing a journey picked from history): once the followed
+        // journey has ended, switch to the device's next active/scheduled journey as soon as one
+        // exists. Previously the page stayed on the old completed journey forever.
+        const followedStatus = String(journey?.status ?? '').toUpperCase()
+        if (journey && !journeyReviewMode.current &&
+          ['COMPLETED', 'CANCELLED', 'ENDED', 'ARRIVED'].includes(followedStatus)) {
+          const next = await getActiveJourney(selectedDeviceId).catch(() => null)
+          if (cancelled) return
+          const nextId = next?.journey_id ?? next?.id
+          const currentId = journey.journey_id ?? journey.id
+          if (next && nextId != null && String(nextId) !== String(currentId)) {
+            routeFitJourneyKey.current = ''
+            setJourneyPathPoints([])
+            setApprovedRoutePoints([])
+            setJourneyAlerts([])
+            setPlaybackIndex(null)
+            setPlaybackPlaying(false)
+            journey = next
+          }
+        }
         if (!journey) {
           setJourneyInactive(true)
           setJourneyRecord(null)
@@ -1664,12 +2067,30 @@ function GeofencesPage() {
     journeyAlerts,
     liveMonitoringAlerts,
   ).filter(alert => !NON_ALERT_EVENT_TYPES.has(alertType(alert)))
+  // With a journey selected, show only that journey's events: alerts tagged with its ID, plus
+  // geofence/device events that happened between its departure and arrival (or now, if running).
+  // Without a journey, keep showing the device's recent geofence events.
+  const journeyWindowEndMs = (() => {
+    const ended = Date.parse(String(journeyRecordFields.end_time ?? journeyRecordFields.actual_arrival ?? ''))
+    return journeyIsLive || !Number.isFinite(ended) ? Number.POSITIVE_INFINITY : ended
+  })()
   const journeyEventHistory = uniqueAlerts(
     journeyAlerts,
     (geofenceAlerts ?? []).map(alert => alert as unknown as Record<string, unknown>),
-  )
+  ).filter(event => {
+    if (!journeyRecord) return true
+    const eventJourneyId = event.journey_id == null ? '' : String(event.journey_id)
+    if (eventJourneyId) return eventJourneyId === monitoredJourneyId
+    if (!Number.isFinite(journeyStartMs)) return false
+    const time = alertEventTime(event)
+    // Small grace so events logged a few seconds around start/end still belong to the trip.
+    return time >= journeyStartMs - 60_000 && time <= journeyWindowEndMs + 60_000
+  })
+  // Only a deviation raised during THIS running journey counts. Old unresolved deviation alerts from
+  // earlier journeys previously kept the device marker red and the "ROUTE DEVIATION" chip on forever.
   const activeRouteDeviationAlert = monitoringAlerts.find(alert =>
-    alertIsUnresolved(alert) && alertType(alert).includes('ROUTE_DEVIATION')
+    alertIsUnresolved(alert) && alertType(alert).includes('ROUTE_DEVIATION') &&
+    journeyIsLive && Number.isFinite(journeyStartMs) && alertEventTime(alert) >= journeyStartMs - 60_000
   ) ?? null
   const activeMonitoringAlert = activeRouteDeviationAlert ?? monitoringAlerts.find(alertIsUnresolved) ?? null
   const activeMonitoringAlertId = activeMonitoringAlert ? alertId(activeMonitoringAlert) : ''
@@ -1711,13 +2132,21 @@ function GeofencesPage() {
     }
   }, [journeyRecord])
   const alertTableRows = useMemo<AlertTableRow[]>(() => {
+    // Journey origin / destination: ends of the approved route, else the planner's chosen points.
+    const eventOrigin = approvedRoutePoints[0] ?? routeEndpoints.origin ?? null
+    const eventDestination = approvedRoutePoints[approvedRoutePoints.length - 1] ?? routeEndpoints.destination ?? null
     const geofenceRows: AlertTableRow[] = (geofenceAlerts ?? []).map(alert => ({
       key: `geofence:${String(alert.alert_id ?? alert.id)}`,
       kind: 'geofence',
       time: alert.event_time ?? alert.created_at ?? null,
       device: String(alert.device_name ?? alert.device_id ?? alert.imei ?? 'Device'),
       context: String(alert.geofence_name ?? alert.geofence_id ?? 'Geofence'),
-      message: String(alert.message ?? alert.type ?? alert.alert_type ?? 'Geofence event'),
+      message: geofenceEventName(
+        alert as unknown as Record<string, unknown>,
+        (geofences ?? []).find(fence => String(fence.id) === String(alert.geofence_id ?? '')),
+        eventOrigin,
+        eventDestination,
+      ),
       severity: String(alert.severity ?? '—'),
       status: String(alert.status ?? 'NEW'),
       actionId: String(alert.alert_id ?? alert.id),
@@ -1731,7 +2160,9 @@ function GeofencesPage() {
       return time >= journeyWindow.start && (journeyWindow.end === null || time <= journeyWindow.end)
     }
     const routeLabel = `Journey ${journeyWindow.id}`
-    const journeyRows: AlertTableRow[] = journeyAlerts
+    // Live alerts tagged with this journey appear immediately, before the next journey-alerts poll.
+    const liveForJourney = liveMonitoringAlerts.filter(alert => String(alert.journey_id ?? '') === journeyWindow.id)
+    const journeyRows: AlertTableRow[] = uniqueAlerts(journeyAlerts, liveForJourney)
       .filter(alert => alert.geofence_alert_id == null && alert.geofence_id == null && !alertType(alert).includes('GEOFENCE'))
       .map(alert => ({
         key: `journey:${alertDedupeKey(alert)}`,
@@ -1739,7 +2170,7 @@ function GeofencesPage() {
         time: String(alert.event_time ?? alert.created_at ?? alert.timestamp ?? ''),
         device: String(alert.device_id ?? alert.imei ?? 'Device'),
         context: routeLabel,
-        message: String(alert.message ?? alert.title ?? alertType(alert) ?? 'Journey alert'),
+        message: assetAlertTitle(alertType(alert)) ?? String(alert.title ?? alert.message ?? (alertType(alert) || 'Journey alert')),
         severity: String(alert.severity ?? '—'),
         status: String(alert.status ?? 'ACTIVE'),
         actionId: alertId(alert),
@@ -1771,7 +2202,13 @@ function GeofencesPage() {
     }
     return [...geofenceRows.filter(row => inWindow(row.time)), ...journeyRows, ...markerRows]
       .sort((first, second) => (Date.parse(String(second.time ?? '')) || 0) - (Date.parse(String(first.time ?? '')) || 0))
-  }, [geofenceAlerts, journeyAlerts, journeyWindow])
+  }, [approvedRoutePoints, geofenceAlerts, geofences, journeyAlerts, journeyWindow, liveMonitoringAlerts, routeEndpoints])
+
+  const ALERTS_PER_PAGE = 10
+  const alertPageCount = Math.max(1, Math.ceil(alertTableRows.length / ALERTS_PER_PAGE))
+  const currentAlertPage = Math.min(alertPage, alertPageCount - 1)
+  const alertPageStart = currentAlertPage * ALERTS_PER_PAGE
+  const alertPageEnd = Math.min(alertPageStart + ALERTS_PER_PAGE, alertTableRows.length)
 
   const activeAlertRequiresSound = Boolean(activeMonitoringAlert && (
     activeMonitoringAlert.requires_alarm === true || activeMonitoringAlertType.includes('ROUTE_DEVIATION')
@@ -1789,6 +2226,63 @@ function GeofencesPage() {
     startAlertAlarm(String(activeMonitoringAlert?.severity ?? 'HIGH'))
     return () => stopAlertAlarm()
   }, [activeMonitoringAlert?.severity, activeMonitoringAlertId, activeAlertRequiresSound, currentRouteDeviationActive])
+
+  // Raise the global alarm popup + desktop notification the moment the live fix leaves the
+  // approved-route corridor (before the backend's 2-reading confirmation arrives), and clear it
+  // when the device is back inside. The backend ROUTE_DEVIATION_ALERT for the same incident is
+  // merged into this popup by AppShell (same device + type), so operators see a single alert.
+  const clientDeviationIncident = useRef<string | null>(null)
+  useEffect(() => {
+    const deviceId = String(selectedDeviceId || evaluationDeviceId || '')
+    if (!deviceId) return
+    if (currentRouteDeviationActive && !clientDeviationIncident.current) {
+      const startedAt = new Date().toISOString()
+      const incidentId = `${approvedJourneyId ?? deviceId}:ROUTE_DEVIATION_ALERT:${startedAt}`
+      clientDeviationIncident.current = incidentId
+      window.dispatchEvent(new CustomEvent('trackguard:client-monitoring-alert', {
+        detail: {
+          type: 'ROUTE_DEVIATION_ALERT',
+          event_type: 'ROUTE_DEVIATION_ALERT',
+          event_id: incidentId,
+          client_detected: true,
+          journey_id: approvedJourneyId ?? '',
+          device_id: deviceId,
+          device_name: requestedDevice?.device_name ?? undefined,
+          severity: 'HIGH',
+          status: 'ACTIVE',
+          requires_alarm: true,
+          title: 'Route Deviation Alert',
+          message: `Device is ${Math.round(currentRouteDeviationMeters ?? 0)} m off the approved route (tolerance ${effectiveToleranceMeters ?? '—'} m).`,
+          latitude: selectedMapLocation?.latitude ?? null,
+          longitude: selectedMapLocation?.longitude ?? null,
+          timestamp: startedAt,
+        },
+      }))
+    } else if (!currentRouteDeviationActive && clientDeviationIncident.current) {
+      clientDeviationIncident.current = null
+      window.dispatchEvent(new CustomEvent('trackguard:client-monitoring-alert', {
+        detail: {
+          type: 'ROUTE_REJOINED',
+          event_type: 'ROUTE_REJOINED',
+          event_id: `${approvedJourneyId ?? deviceId}:ROUTE_REJOINED:${Date.now()}`,
+          device_id: deviceId,
+          journey_id: approvedJourneyId ?? '',
+          requires_alarm: false,
+          timestamp: new Date().toISOString(),
+        },
+      }))
+    }
+  }, [
+    approvedJourneyId,
+    currentRouteDeviationActive,
+    currentRouteDeviationMeters,
+    effectiveToleranceMeters,
+    evaluationDeviceId,
+    requestedDevice?.device_name,
+    selectedDeviceId,
+    selectedMapLocation?.latitude,
+    selectedMapLocation?.longitude,
+  ])
 
   const silenceActiveMonitoringAlert = () => {
     if (activeMonitoringAlertId) {
@@ -1827,6 +2321,60 @@ function GeofencesPage() {
   }
 
   const geofenceSource = deviceParam && requestedDevice ? assignedGeofences : geofences ?? []
+
+  const mapGeofenceSource = deviceParam ? assignedGeofences : geofences ?? []
+  // Drop ids of geofences that no longer exist (deleted, or not assigned to this device).
+  const activeMapSelection = mapFenceSelection.filter(id => mapGeofenceSource.some(fence => String(fence.id) === id))
+  const tickedMapFences = activeMapSelection
+    .map(id => mapGeofenceSource.find(fence => String(fence.id) === id))
+    .filter((fence): fence is Geofence => Boolean(fence))
+
+  // With an approved route and nothing ticked, show just the route's origin + destination geofences.
+  // Each end is matched by the origin / destination name first (so overlapping fences such as
+  // "Office location" and "office" are told apart), else by the nearest containing geofence.
+  const approvedRouteFences = (() => {
+    if (!approvedRouteId) return [] as Geofence[]
+    const ends: Array<{ point: [number, number] | null; name: string }> = [
+      {
+        point: approvedRoutePoints[0] ?? routeEndpoints.origin ?? null,
+        name: routeOrigin || String(journeyRecord?.start_location?.address ?? ''),
+      },
+      {
+        point: approvedRoutePoints[approvedRoutePoints.length - 1] ?? routeEndpoints.destination ?? null,
+        name: routeDestination || String(journeyRecord?.end_location?.address ?? ''),
+      },
+    ]
+    const matched: Geofence[] = []
+    ends.forEach(({ point, name }) => {
+      const wanted = name.trim().toLowerCase()
+      const byName = wanted ? mapGeofenceSource.find(fence => fence.name.trim().toLowerCase() === wanted) : undefined
+      const byPoint = point
+        ? mapGeofenceSource
+            .filter(fence => geofenceContains(fence, point))
+            .map(fence => ({ fence, distance: metersBetween(getCenter(fence) ?? point, point) }))
+            .sort((a, b) => a.distance - b.distance)[0]?.fence
+        : undefined
+      const fence = byName ?? byPoint
+      if (fence && !matched.some(item => String(item.id) === String(fence.id))) matched.push(fence)
+    })
+    return matched
+  })()
+
+  const selectedMapFences = tickedMapFences.length > 0 ? tickedMapFences : showAllFences ? [] : approvedRouteFences
+  const mapGeofences = selectedMapFences.length > 0 ? selectedMapFences : mapGeofenceSource
+  const mapHighlightIds = selectedMapFences.map(fence => String(fence.id))
+
+  /** Tick / untick a geofence for the map. Ticking the second one plans routes between the two. */
+  const toggleMapFence = (id: string | number) => {
+    const key = String(id)
+    const adding = !activeMapSelection.includes(key)
+    const next = adding ? [...activeMapSelection, key] : activeMapSelection.filter(item => item !== key)
+    setMapFenceSelection(next)
+    if (adding && next.length === 2) {
+      const [from, to] = next.map(fenceId => mapGeofenceSource.find(fence => String(fence.id) === fenceId))
+      if (from && to) routeBetweenFences(from, to)
+    }
+  }
   const searchNeedle = search.trim().toLowerCase()
   const visibleGeofences = searchNeedle
     ? geofenceSource.filter(fence => {
@@ -2029,8 +2577,8 @@ function GeofencesPage() {
   }
 
   const selectedLocationLabel = selectedMapLocation?.verified && selectedMapLocation.isCurrent && !noFixAfterVerifiedPoint
-    ? 'GPS VALID'
-    : 'GPS UNKNOWN'
+    ? 'GPS valid'
+    : 'GPS unknown'
   const currentEvaluation = geofenceEvaluation?.fixKey === selectedFixKey
     ? geofenceEvaluation.value
     : null
@@ -2056,411 +2604,559 @@ function GeofencesPage() {
     result: currentEvaluation?.zones.find(zone => zone.id === String(fence.id)),
   }))
   const violationActive = overallGeofenceState === 'VIOLATION'
+  const routeDeviationNow = backendRouteDeviationActive || currentRouteDeviationActive
+  const routeFieldsLocked = routeBusy || locationSearchBusy !== null || !!approvedRouteId
+  const geofenceAssignmentLabel = loading || (geofences === undefined && !error)
+    ? 'Loading'
+    : error
+      ? 'Unavailable'
+      : assignmentLoading
+        ? 'Verifying'
+        : assignmentError
+          ? 'Not confirmed'
+          : assignedGeofences.length > 0
+            ? `Confirmed: ${assignedGeofences.map(fence => fence.name).join(', ')}`
+            : 'No geofences assigned'
 
   return (
-    <Stack spacing={3}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
-        <Box>
-          <Typography variant="h4" sx={{ fontWeight: 700 }}>
-            {deviceParam ? 'Device Electronic Fence' : 'Electronic Fence Management'}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Create and manage circular or polygon boundaries, device assignments, and entry/exit alerts.
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-          {deviceParam && (
-            <Button component={Link} to={`/admin/monitoring-center?device=${encodeURIComponent(deviceParam)}`} sx={{ textTransform: 'none' }}>
-              Back to Monitoring
+    <Box className="gf-page">
+      <PageHeader
+        eyebrow="Monitoring"
+        icon={<FenceOutlined />}
+        title={deviceParam ? 'Device Electronic Fence' : 'Electronic Fence Management'}
+        subtitle="Circle and polygon boundaries, device assignment, approved routes and live deviation monitoring."
+        actions={(
+          <>
+            {deviceParam && (
+              <Button component={Link} to={`/admin/monitoring-center?device=${encodeURIComponent(deviceParam)}`}>
+                Back to Monitoring
+              </Button>
+            )}
+            <Button variant="outlined" component={Link} to="/admin/alerts?type=geofence" startIcon={<HistoryOutlined />}>
+              Geofence alert history
             </Button>
+            <Button variant="contained" onClick={openCreateDialog} startIcon={<AddOutlined />}>
+              Create geofence
+            </Button>
+          </>
+        )}
+      />
+
+      {(actionError || devicesError || (devicesLoading && !apiDevices) || (!devicesLoading && apiDevices && !requestedDevice) || gpsError) && (
+        <Stack spacing={1} className="gf-feedback">
+          {actionError && <Alert severity="error" onClose={() => setActionError('')}>{actionError}</Alert>}
+          {devicesError && <ApiFeedback loading={false} error={devicesError} empty={false} emptyMessage="" />}
+          {devicesLoading && !apiDevices && <ApiFeedback loading empty={false} error="" emptyMessage="" />}
+          {!devicesLoading && apiDevices && !requestedDevice && (
+            <Alert severity="warning">
+              {deviceParam
+                ? 'This device is not available in the device list.'
+                : `The configured GPS watch (${DEFAULT_GEOFENCE_WATCH_ID}) is not available in the device list.`}
+            </Alert>
           )}
-          <Button
-            variant="outlined"
-            component={Link}
-            to="/admin/alerts?type=geofence"
-            sx={{ textTransform: 'none', fontWeight: 600 }}
-          >
-            Geofence alert history
-          </Button>
-          <Button
-            variant="contained"
-            onClick={openCreateDialog}
-            startIcon={<AddOutlined />}
-            sx={{ bgcolor: '#0284c7', textTransform: 'none', fontWeight: 600, px: 2 }}
-          >
-            Create geofence
-          </Button>
+          {gpsError && <Alert severity="warning" onClose={() => setGpsError('')}>{gpsError}</Alert>}
         </Stack>
-      </Box>
+      )}
 
-      <Alert severity="info" icon={<InfoOutlined />} sx={{ fontSize: 13 }}>
-        <strong>Manual map placement:</strong> click the map to place a circle center or add polygon vertices. Drag the blue handle to move a circle; drag the orange handle to resize it. No address is sent to a third-party geocoder.
-      </Alert>
-
-      {actionError && <Alert severity="error" onClose={() => setActionError('')}>{actionError}</Alert>}
-      {devicesError && <ApiFeedback loading={false} error={devicesError} empty={false} emptyMessage="" />}
-      {devicesLoading && !apiDevices && <ApiFeedback loading empty={false} error="" emptyMessage="" />}
-      {!devicesLoading && apiDevices && !requestedDevice && (
-        <Alert severity="warning">
-          {deviceParam
-            ? 'This device is not available in the device list.'
-            : `The configured GPS watch (${DEFAULT_GEOFENCE_WATCH_ID}) is not available in the device list.`}
+      {activeMonitoringAlert && (
+        <Alert
+          className="gf-active-alert"
+          severity={backendRouteDeviationActive || String(activeMonitoringAlert.severity ?? '').toUpperCase() === 'CRITICAL' ? 'error' : 'warning'}
+          action={(
+            <Stack direction="row" spacing={0.5}>
+              <Button color="inherit" size="small" onClick={silenceActiveMonitoringAlert} disabled={!activeMonitoringAlertId || silencedAlertId === activeMonitoringAlertId}>Silence</Button>
+              <Button color="inherit" size="small" variant="outlined" onClick={() => void acknowledgeActiveMonitoringAlert()} disabled={alertActionBusy || !activeMonitoringAlertId}>{alertActionBusy ? 'Saving…' : 'Acknowledge'}</Button>
+            </Stack>
+          )}
+        >
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+            {String(activeMonitoringAlert.title ?? activeMonitoringAlert.event_type ?? activeMonitoringAlert.alert_type ?? activeMonitoringAlert.type ?? 'Monitoring alert')}
+          </Typography>
+          <Typography variant="body2">{String(activeMonitoringAlert.message ?? 'Backend alert received.')}</Typography>
+          <Typography variant="caption" sx={{ opacity: 0.8 }}>
+            Alert ID: {activeMonitoringAlertId || 'Unavailable'} · {formatTime(String(activeMonitoringAlert.event_time ?? activeMonitoringAlert.created_at ?? ''))}
+          </Typography>
+          {alertActionError && <Typography variant="body2" role="alert" sx={{ mt: 0.5 }}>{alertActionError}</Typography>}
         </Alert>
       )}
-      {gpsError && <Alert severity="warning" onClose={() => setGpsError('')}>{gpsError}</Alert>}
-      {requestedDevice && (
-        <Card sx={{ border: '1px solid #e2e8f0', boxShadow: 'none' }}>
-          <CardContent>
-            <Stack spacing={1.5}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-                <Box>
-                  <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>LIVE DEVICE GEOFENCE STATUS</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {requestedDevice.device_name ?? requestedDevice.device_id} · Device ID: {requestedDevice.device_id}
-                  </Typography>
-                </Box>
-                <Chip
-                  color={overallGeofenceState === 'VIOLATION' ? 'error' : overallGeofenceState === 'SAFE' ? 'success' : 'default'}
-                  label={`Overall Status: ${overallGeofenceState}`}
-                />
-              </Box>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.5, sm: 3 }} sx={{ flexWrap: 'wrap' }}>
-                <Typography variant="body2">Connection: {connectionLabel}</Typography>
-                <Typography variant="body2">
-                  GPS validity: {hasCurrentGps ? 'VALID' : 'UNKNOWN'}
-                </Typography>
-                <Typography variant="body2">
-                  Last GPS Fix: {selectedMapLocation?.timestamp == null
-                    ? 'Unavailable'
-                    : new Date(selectedMapLocation.timestamp).toLocaleString()}
-                </Typography>
-                <Typography variant="body2">
-                  Last packet received: {gpsSnapshot?.lastPacketReceivedAt == null
-                    ? 'Unavailable'
-                    : new Date(gpsSnapshot.lastPacketReceivedAt).toLocaleString()}
-                </Typography>
-                <Typography variant="body2">GPS Status: {hasCurrentGps ? gpsStatus ?? 'VALID' : 'UNKNOWN'}</Typography>
-                <Typography variant="body2">
-                  Alert WebSocket: {alertSocketConnected ? 'Connected' : 'Disconnected'}
-                </Typography>
-              </Stack>
-              <Typography variant="body2">
-                Geofence assignment: {loading || (geofences === undefined && !error)
-                  ? 'Loading'
-                  : error
-                    ? 'Unavailable'
-                    : assignmentLoading
-                      ? 'Verifying'
-                      : assignmentError
-                        ? 'Not confirmed'
-                        : assignedGeofences.length > 0
-                          ? `Confirmed: ${assignedGeofences.map(fence => fence.name).join(', ')}`
-                          : 'No geofences assigned'}
-              </Typography>
-              {deviceStatusError && <Alert severity="error">Device status unavailable: {deviceStatusError}</Alert>}
-              {evaluationError && <Alert severity="warning">Geofence evaluation unavailable: {evaluationError}</Alert>}
-              {assignmentError && <Alert severity="warning">Unable to confirm geofence assignment: {assignmentError}</Alert>}
-              {!assignmentLoading && !assignmentError && assignedGeofences.length === 0 ? (
-                <Alert severity="info">No geofences are assigned to this device. Status remains UNKNOWN.</Alert>
-              ) : (
-                !assignmentLoading && assignedGeofences.length > 0 && (
-                  <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-                    {zoneEvaluations.map(({ fence, result }) => (
-                      <Chip
-                        key={fence.id}
-                        variant="outlined"
-                        color={result?.state === 'Violation' ? 'error' : 'default'}
-                        label={`${fence.name}: ${result?.state ?? 'Unknown'}`}
-                      />
-                    ))}
-                    {assignedGeofences.map(fence => (
-                      <Chip
-                        key={`assignment-${fence.id}`}
-                        size="small"
-                        color="success"
-                        variant="outlined"
-                        label={`Assigned: ${fence.name}`}
-                      />
-                    ))}
-                  </Stack>
-                )
-              )}
-              {deviceStatus === null && !deviceStatusError && (
-                <Typography variant="caption" color="text.secondary">Waiting for the backend device-status response.</Typography>
-              )}
-            </Stack>
-          </CardContent>
-        </Card>
-      )}
 
-      {requestedDevice && (
-        <Card sx={{ border: '1px solid #e2e8f0', boxShadow: 'none' }}>
-          <CardContent>
-            <Stack spacing={1}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-                <Box>
-                  <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                    {requestedDevice.device_name ?? requestedDevice.serial_number}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Device ID: {requestedDevice.device_id} · GPS status refreshes every 5 seconds
-                  </Typography>
-                </Box>
-                <Chip
-                  size="small"
-                  color={selectedMapLocation?.isCurrent && selectedMapLocation.verified ? 'success' : 'warning'}
-                  label={selectedLocationLabel}
-                />
-              </Box>
-              {gpsLoading ? (
-                <Alert severity="info">Loading the latest GPS status from the watch…</Alert>
-              ) : selectedMapLocation ? (
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.5, sm: 3 }} sx={{ flexWrap: 'wrap' }}>
-                  <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
-                    Latitude: {selectedMapLocation.latitude.toFixed(6)}
-                  </Typography>
-                  <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
-                    Longitude: {selectedMapLocation.longitude.toFixed(6)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    GPS time: {selectedMapLocation.timestamp === null
-                      ? 'Unavailable'
-                      : new Date(selectedMapLocation.timestamp).toLocaleString()}
-                  </Typography>
-                  {selectedMapLocation.accuracy !== null && (
-                    <Typography variant="body2" color="text.secondary">
-                      Reported accuracy: ±{Math.round(selectedMapLocation.accuracy)} m
-                    </Typography>
+      <section className="tg-card gf-status-strip" aria-label="Live monitoring status">
+        {requestedDevice && (
+          <div className="gf-status-device">
+            <span className="gf-status-device-name">{requestedDevice.device_name ?? requestedDevice.device_id}</span>
+            <span className="gf-status-device-id">Device ID {requestedDevice.device_id}</span>
+          </div>
+        )}
+        <div className="gf-status-cells">
+          {requestedDevice && (
+            <StatusCell label="Geofence state">
+              <StatusBadge tone={overallGeofenceState === 'VIOLATION' ? 'danger' : overallGeofenceState === 'SAFE' ? 'success' : 'neutral'}>
+                {humanizeStatus(overallGeofenceState)}
+              </StatusBadge>
+            </StatusCell>
+          )}
+          {requestedDevice && (
+            <StatusCell label="Connection">
+              <StatusBadge tone={connectionLabel === 'Online' ? 'online' : connectionLabel === 'Offline' ? 'danger' : 'neutral'}>{connectionLabel}</StatusBadge>
+            </StatusCell>
+          )}
+          <StatusCell label="GPS">
+            <StatusBadge tone={hasCurrentGps ? 'success' : selectedMapLocation?.verified ? 'warning' : 'neutral'}>
+              {hasCurrentGps ? 'Live' : selectedMapLocation?.verified ? 'Stale' : 'Unavailable'}
+            </StatusBadge>
+          </StatusCell>
+          <StatusCell label="Journey">
+            <StatusBadge tone={journeyIsLive ? 'info' : 'neutral'}>
+              {journeyRecord?.status ? humanizeStatus(String(journeyRecord.status)) : journeyInactive ? 'Not started' : 'Unknown'}
+            </StatusBadge>
+          </StatusCell>
+          <StatusCell label="Journey feed">
+            <StatusBadge tone={journeyLiveDetails ? 'success' : 'neutral'}>
+              {journeyLiveDetails ? 'Responding' : journeyInactive ? 'Not started' : 'Unknown'}
+            </StatusBadge>
+          </StatusCell>
+          <StatusCell label="Active alert">
+            <StatusBadge tone={routeDeviationNow ? 'danger' : activeMonitoringAlert ? 'warning' : 'neutral'}>
+              {routeDeviationNow ? 'Route deviation' : activeMonitoringAlert ? 'Yes' : 'None'}
+            </StatusBadge>
+          </StatusCell>
+          {requestedDevice && (
+            <StatusCell label="Alert socket">
+              <StatusBadge tone={alertSocketConnected ? 'online' : 'offline'}>{alertSocketConnected ? 'Connected' : 'Disconnected'}</StatusBadge>
+            </StatusCell>
+          )}
+          <StatusCell label="Last location update">
+            <span className="gf-status-value">
+              {selectedMapLocation?.timestamp == null ? 'Unknown' : new Date(selectedMapLocation.timestamp).toLocaleString()}
+            </span>
+          </StatusCell>
+        </div>
+      </section>
+
+      <Box className="gf-workspace">
+        <Box className="gf-main">
+          <section className="tg-card gf-map-card">
+            <header className="tg-card-header">
+              <div>
+                <h2 className="tg-card-title">Live map</h2>
+                <p className="tg-card-subtitle">Click a route line or pick an alternative to compare routes.</p>
+              </div>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                {selectedMapFences.length > 0 && (
+                  <span className="gf-pair-chip" title="Only the ticked geofences are shown on the map">
+                    {selectedMapFences.length === 2
+                      ? `${selectedMapFences[0].name} → ${selectedMapFences[1].name}`
+                      : selectedMapFences.map(fence => fence.name).join(' · ')}
+                    {selectedMapFences.length === 2 && !approvedRouteId && (
+                      <button
+                        type="button"
+                        disabled={routeBusy}
+                        onClick={() => routeBetweenFences(selectedMapFences[0], selectedMapFences[1])}
+                        title="Find routes from the first ticked geofence to the second"
+                      >
+                        {routeBusy ? 'Finding…' : 'Find routes'}
+                      </button>
+                    )}
+                    <button type="button" onClick={() => setMapFenceSelection([])}>
+                      Show all
+                    </button>
+                  </span>
+                )}
+                {pointPickMode && <span className="tg-status tg-status--info">Click map to set {pointPickMode}</span>}
+                <Tooltip
+                  arrow
+                  title="Manual map placement: click the map to place a circle center or add polygon vertices. Drag the blue handle to move a circle; drag the amber handle to resize it. No address is sent to a third-party geocoder."
+                >
+                  <IconButton size="small" aria-label="Map placement help"><InfoOutlined fontSize="small" /></IconButton>
+                </Tooltip>
+                {requestedDevice && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<MyLocationOutlined />}
+                    disabled={!selectedMapLocation}
+                    onClick={() => setFocusDeviceRequest(request => request + 1)}
+                  >
+                    Focus device
+                  </Button>
+                )}
+              </Stack>
+            </header>
+            <div className="gf-map-canvas">
+              <GeofenceMap
+                device={requestedDevice}
+                devices={devices ?? []}
+                geofences={mapGeofences}
+                highlightedGeofenceIds={mapHighlightIds}
+                deviceLocation={selectedMapLocation}
+                selectedGeofenceId={selectedGeofenceId}
+                violationActive={violationActive}
+                routeDeviationActive={routeDeviationNow}
+                focusRequest={focusDeviceRequest}
+                approvedRoute={approvedRoutePoints}
+                travelledRoute={travelledRoute}
+                deviationRoute={deviationRoute}
+                travelledFixes={travelledFixes}
+                backendDeviationLocation={backendDeviationLocation}
+                routeOptions={routeChoices}
+                selectedRouteId={approvedRouteId ?? selectedRouteId}
+                approvedRouteId={approvedRouteId}
+                fitRoutesRequest={fitRoutesRequest}
+                pointPickMode={pointPickMode}
+                routeEndpoints={routeEndpoints}
+                focusRoutePoint={routeMapFocusPoint}
+                onMapPointPick={handleRouteMapPointPick}
+                onRouteSelect={handleRouteMapSelect}
+              />
+            </div>
+            <footer className="gf-map-footer">
+              <div className="tg-map-legend" aria-label="Map legend">
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch gf-swatch-line" style={{ color: '#0f9f6e' }} />Approved route</span>
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch gf-swatch-line" style={{ color: '#7c3aed' }} />Selected (pre-approval)</span>
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch gf-swatch-dashed" style={{ color: '#64748b' }} />Other options</span>
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch gf-swatch-line" style={{ color: '#2563eb' }} />Actual GPS movement</span>
+                <span className="tg-map-legend-item"><span className="gf-swatch-fix" style={{ color: '#2563eb' }} />GPS fix (on route)</span>
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch gf-swatch-line" style={{ color: '#d92d20' }} />Deviation path</span>
+                <span className="tg-map-legend-item"><span className="gf-swatch-fix" style={{ color: '#d92d20' }} />GPS fix (off route)</span>
+                <span className="tg-map-legend-item" title="Backend-confirmed deviation location (when verified coordinates are supplied)"><span className="gf-swatch-dot" style={{ color: '#d92d20' }} />Deviation point</span>
+                <span className="tg-map-legend-item"><span className="gf-swatch-dot" style={{ color: '#0b7fc7' }} />Current GPS</span>
+                <span className="tg-map-legend-item"><span className="gf-swatch-dot" style={{ color: '#8492a6' }} />Stale GPS</span>
+                <span className="tg-map-legend-item"><span className="gf-swatch-area" style={{ color: '#0f9f6e' }} />Inclusion</span>
+                <span className="tg-map-legend-item"><span className="gf-swatch-area" style={{ color: '#d92d20' }} />Exclusion</span>
+                <span className="tg-map-legend-item"><span className="gf-swatch-area gf-swatch-area--dashed" style={{ color: '#94a3b8' }} />Inactive</span>
+              </div>
+              {backendRouteDeviationActive && (
+                <Typography variant="caption" className="gf-caption">
+                  Backend confirmed a route deviation. Red segments need deviation geometry from the journey path API (response type currently undocumented), so no deviation path is inferred from GPS points.
+                </Typography>
+              )}
+            </footer>
+          </section>
+
+          {requestedDevice && (
+            <section className="tg-card">
+              <header className="tg-card-header">
+                <div>
+                  <h2 className="tg-card-title">Device telemetry</h2>
+                  <p className="tg-card-subtitle">
+                    {requestedDevice.device_name ?? requestedDevice.serial_number} · GPS status refreshes every 5 seconds
+                  </p>
+                </div>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <StatusBadge tone={selectedMapLocation?.isCurrent && selectedMapLocation.verified ? 'success' : 'warning'}>{selectedLocationLabel}</StatusBadge>
+                  {selectedMapLocation?.verified && selectedMapLocation.isCurrent && (
+                    <Tooltip arrow title="Displayed coordinates are the watch’s recorded GPS fix; actual precision depends on the GPS accuracy reported by the watch.">
+                      <IconButton size="small" aria-label="GPS precision note"><InfoOutlined fontSize="small" /></IconButton>
+                    </Tooltip>
                   )}
                 </Stack>
-              ) : (
-                <Alert severity="info">
-                  No current GPS fix or last-known location is available from the GPS endpoint. Device-list coordinates are not used as a fallback.
-                </Alert>
-              )}
-              {selectedMapLocation?.verified && selectedMapLocation.isCurrent && (
-                <Typography variant="caption" color="text.secondary">
-                  Displayed coordinates are the watch’s recorded GPS fix; actual precision depends on the GPS accuracy reported by the watch.
-                </Typography>
-              )}
-            </Stack>
-          </CardContent>
-        </Card>
-      )}
+              </header>
+              <div className="tg-card-body">
+                <dl className="gf-details">
+                  <DetailItem label="GPS validity">{hasCurrentGps ? 'Valid' : 'Unknown'}</DetailItem>
+                  <DetailItem label="GPS status">{hasCurrentGps ? gpsStatus ?? 'VALID' : 'UNKNOWN'}</DetailItem>
+                  <DetailItem label="Last GPS fix">
+                    {selectedMapLocation?.timestamp == null ? 'Unavailable' : new Date(selectedMapLocation.timestamp).toLocaleString()}
+                  </DetailItem>
+                  <DetailItem label="Last packet received">
+                    {gpsSnapshot?.lastPacketReceivedAt == null ? 'Unavailable' : new Date(gpsSnapshot.lastPacketReceivedAt).toLocaleString()}
+                  </DetailItem>
+                  {!gpsLoading && selectedMapLocation && (
+                    <>
+                      <DetailItem label="Latitude" mono>{selectedMapLocation.latitude.toFixed(6)}</DetailItem>
+                      <DetailItem label="Longitude" mono>{selectedMapLocation.longitude.toFixed(6)}</DetailItem>
+                      <DetailItem label="GPS time">
+                        {selectedMapLocation.timestamp === null ? 'Unavailable' : new Date(selectedMapLocation.timestamp).toLocaleString()}
+                      </DetailItem>
+                      {selectedMapLocation.accuracy !== null && (
+                        <DetailItem label="Reported accuracy">±{Math.round(selectedMapLocation.accuracy)} m</DetailItem>
+                      )}
+                    </>
+                  )}
+                  <DetailItem label="Geofence assignment">{geofenceAssignmentLabel}</DetailItem>
+                </dl>
+                {gpsLoading && (
+                  <Typography variant="caption" className="gf-caption gf-caption--block">Loading the latest GPS status from the watch…</Typography>
+                )}
+                {!gpsLoading && !selectedMapLocation && (
+                  <Typography variant="caption" className="gf-caption gf-caption--block">
+                    No current GPS fix or last-known location is available from the GPS endpoint. Device-list coordinates are not used as a fallback.
+                  </Typography>
+                )}
+                {deviceStatus === null && !deviceStatusError && (
+                  <Typography variant="caption" className="gf-caption gf-caption--block">Waiting for the backend device-status response.</Typography>
+                )}
+                {(deviceStatusError || evaluationError) && (
+                  <Stack spacing={1} sx={{ mt: 2 }}>
+                    {deviceStatusError && <Alert severity="error">Device status unavailable: {deviceStatusError}</Alert>}
+                    {evaluationError && <Alert severity="warning">Geofence evaluation unavailable: {evaluationError}</Alert>}
+                  </Stack>
+                )}
+              </div>
+            </section>
+          )}
+        </Box>
 
-      <Card sx={{ border: '1px solid #bfdbfe', boxShadow: 'none' }}>
-        <CardContent>
-          <Stack spacing={1.5}>
-            <Box>
-              <Typography variant="h6" sx={{ fontWeight: 700 }}>Route selection and live deviation monitoring</Typography>
-              <Typography variant="body2" color="text.secondary">Search for place names, enter latitude and longitude, or pick points on the map. Review address matches on the map before confirming them and comparing route options.</Typography>
-            </Box>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} component="form" onSubmit={event => { event.preventDefault(); void findRouteAlternatives() }}>
-              <Box sx={{ display: 'flex', flex: 1, minWidth: 0, gap: 1 }}>
+        <Box className="gf-side">
+          <section className="tg-card">
+            <header className="tg-card-header">
+              <div>
+                <h2 className="tg-card-title">Route planning</h2>
+                <p className="tg-card-subtitle">Search a place, enter coordinates or pick points on the map, then confirm.</p>
+              </div>
+              {approvedRouteId && <StatusBadge tone="success">Route approved</StatusBadge>}
+            </header>
+            <Box
+              component="form"
+              className="tg-card-body gf-route-form"
+              onSubmit={event => { event.preventDefault(); void findRouteAlternatives() }}
+            >
+              <div className="gf-endpoint">
+                <div className="gf-endpoint-label"><span className="gf-endpoint-dot" style={{ background: '#0f9f6e' }} />Origin</div>
+                <div className="gf-input-row">
+                  <TextField
+                    size="small"
+                    label="Origin name"
+                    value={routeOrigin}
+                    disabled={routeFieldsLocked}
+                    onChange={event => {
+                      setRouteOrigin(event.target.value)
+                      setRouteOriginPosition(null)
+                      setRouteOriginConfirmed(false)
+                      setRouteOriginSuggestions([])
+                      setRouteMapFocusPoint(null)
+                      setRouteChoices([])
+                      setSelectedRouteId('')
+                      setRouteMessage('')
+                    }}
+                    placeholder="Place name or latitude, longitude"
+                    fullWidth
+                  />
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    disabled={routeFieldsLocked}
+                    onClick={() => void searchRouteLocation('origin')}
+                    sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  >
+                    {locationSearchBusy === 'origin' ? 'Searching…' : 'Search origin'}
+                  </Button>
+                </div>
+                {routeOriginSuggestions.length > 0 && (
+                  <Stack spacing={0.5} role="group" aria-label="Origin search results" className="gf-suggestions">
+                    <Typography variant="caption" className="gf-caption">
+                      Origin matches from: {routeOriginSuggestions[0].query}
+                    </Typography>
+                    {routeOriginSuggestions.map((suggestion, index) => {
+                      const chosen = routeOriginPosition?.[0] === suggestion.latitude && routeOriginPosition[1] === suggestion.longitude
+                      return (
+                        <Button
+                          key={`origin-${suggestion.latitude}-${suggestion.longitude}-${index}`}
+                          variant={chosen ? 'contained' : 'outlined'}
+                          color={chosen ? 'primary' : 'inherit'}
+                          size="small"
+                          onClick={() => selectRouteLocation(suggestion, 'origin')}
+                          disabled={routeBusy || !!approvedRouteId}
+                          className="gf-suggestion"
+                        >
+                          {suggestion.displayName}
+                        </Button>
+                      )
+                    })}
+                  </Stack>
+                )}
+                <div className="gf-endpoint-meta">
+                  <Button variant={pointPickMode === 'origin' ? 'contained' : 'text'} size="small" startIcon={<PlaceOutlined />} disabled={routeBusy || !!approvedRouteId} onClick={() => setPointPickMode('origin')}>Pick origin on map</Button>
+                  <span className="gf-coords">{routeOriginPosition ? `Origin: ${routeOriginPosition[0].toFixed(6)}, ${routeOriginPosition[1].toFixed(6)}` : 'Origin coordinates not selected'}</span>
+                  {routeOriginPosition && routeOriginConfirmed && <StatusBadge tone="success">Confirmed</StatusBadge>}
+                  {routeOriginPosition && !routeOriginConfirmed && <Button size="small" variant="contained" disabled={routeBusy || !!approvedRouteId} onClick={() => { setRouteOriginConfirmed(true); setRouteMessage('Origin location confirmed on the map.') }}>Confirm origin on map</Button>}
+                </div>
+              </div>
+
+              <div className="gf-endpoint">
+                <div className="gf-endpoint-label"><span className="gf-endpoint-dot" style={{ background: '#0f1d2e' }} />Destination</div>
+                <div className="gf-input-row">
+                  <TextField
+                    size="small"
+                    label="Destination name"
+                    value={routeDestination}
+                    disabled={routeFieldsLocked}
+                    onChange={event => {
+                      setRouteDestination(event.target.value)
+                      setRouteDestinationPosition(null)
+                      setRouteDestinationConfirmed(false)
+                      setRouteDestinationSuggestions([])
+                      setRouteMapFocusPoint(null)
+                      setRouteChoices([])
+                      setSelectedRouteId('')
+                      setRouteMessage('')
+                    }}
+                    placeholder="Place name or latitude, longitude"
+                    fullWidth
+                  />
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    disabled={routeFieldsLocked}
+                    onClick={() => void searchRouteLocation('destination')}
+                    sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  >
+                    {locationSearchBusy === 'destination' ? 'Searching…' : 'Search destination'}
+                  </Button>
+                </div>
+                {routeDestinationSuggestions.length > 0 && (
+                  <Stack spacing={0.5} role="group" aria-label="Destination search results" className="gf-suggestions">
+                    <Typography variant="caption" className="gf-caption">
+                      Destination matches from: {routeDestinationSuggestions[0].query}
+                    </Typography>
+                    {routeDestinationSuggestions.map((suggestion, index) => {
+                      const chosen = routeDestinationPosition?.[0] === suggestion.latitude && routeDestinationPosition[1] === suggestion.longitude
+                      return (
+                        <Button
+                          key={`destination-${suggestion.latitude}-${suggestion.longitude}-${index}`}
+                          variant={chosen ? 'contained' : 'outlined'}
+                          color={chosen ? 'primary' : 'inherit'}
+                          size="small"
+                          onClick={() => selectRouteLocation(suggestion, 'destination')}
+                          disabled={routeBusy || !!approvedRouteId}
+                          className="gf-suggestion"
+                        >
+                          {suggestion.displayName}
+                        </Button>
+                      )
+                    })}
+                  </Stack>
+                )}
+                <div className="gf-endpoint-meta">
+                  <Button variant={pointPickMode === 'destination' ? 'contained' : 'text'} size="small" startIcon={<PlaceOutlined />} disabled={routeBusy || !!approvedRouteId} onClick={() => setPointPickMode('destination')}>Pick destination on map</Button>
+                  <span className="gf-coords">{routeDestinationPosition ? `Destination: ${routeDestinationPosition[0].toFixed(6)}, ${routeDestinationPosition[1].toFixed(6)}` : 'Destination coordinates not selected'}</span>
+                  {routeDestinationPosition && routeDestinationConfirmed && <StatusBadge tone="success">Confirmed</StatusBadge>}
+                  {routeDestinationPosition && !routeDestinationConfirmed && <Button size="small" variant="contained" disabled={routeBusy || !!approvedRouteId} onClick={() => { setRouteDestinationConfirmed(true); setRouteMessage('Destination location confirmed on the map.') }}>Confirm destination on map</Button>}
+                </div>
+              </div>
+
+              <div className="gf-input-row gf-input-row--end">
                 <TextField
                   size="small"
-                  label="Origin name"
-                  value={routeOrigin}
-                  disabled={routeBusy || locationSearchBusy !== null || !!approvedRouteId}
-                  onChange={event => {
-                    setRouteOrigin(event.target.value)
-                    setRouteOriginPosition(null)
-                    setRouteOriginConfirmed(false)
-                    setRouteOriginSuggestions([])
-                    setRouteMapFocusPoint(null)
-                    setRouteChoices([])
-                    setSelectedRouteId('')
-                    setRouteMessage('')
-                  }}
-                  placeholder="Place name or latitude, longitude"
+                  type="number"
+                  label="Deviation tolerance (m)"
+                  value={routeCorridorMeters}
+                  onChange={event => setRouteCorridorMeters(event.target.value)}
+                  disabled={Boolean(approvedRouteId)}
+                  slotProps={{ htmlInput: { min: 1, step: 10 } }}
                   fullWidth
+                  helperText="Saved with the approved journey; deviations beyond this are highlighted and alerted."
                 />
                 <Button
-                  type="button"
-                  variant="outlined"
-                  disabled={routeBusy || locationSearchBusy !== null || !!approvedRouteId}
-                  onClick={() => void searchRouteLocation('origin')}
-                  sx={{ whiteSpace: 'nowrap' }}
-                >
-                  {locationSearchBusy === 'origin' ? 'Searching…' : 'Search origin'}
-                </Button>
-              </Box>
-              <Box sx={{ display: 'flex', flex: 1, minWidth: 0, gap: 1 }}>
-                <TextField
-                  size="small"
-                  label="Destination name"
-                  value={routeDestination}
-                  disabled={routeBusy || locationSearchBusy !== null || !!approvedRouteId}
-                  onChange={event => {
-                    setRouteDestination(event.target.value)
-                    setRouteDestinationPosition(null)
-                    setRouteDestinationConfirmed(false)
-                    setRouteDestinationSuggestions([])
-                    setRouteMapFocusPoint(null)
-                    setRouteChoices([])
-                    setSelectedRouteId('')
-                    setRouteMessage('')
-                  }}
-                  placeholder="Place name or latitude, longitude"
-                  fullWidth
-                />
-                <Button
-                  type="button"
-                  variant="outlined"
-                  disabled={routeBusy || locationSearchBusy !== null || !!approvedRouteId}
-                  onClick={() => void searchRouteLocation('destination')}
-                  sx={{ whiteSpace: 'nowrap' }}
-                >
-                  {locationSearchBusy === 'destination' ? 'Searching…' : 'Search destination'}
-                </Button>
-              </Box>
-              <Button
-                type="submit"
-                variant="outlined"
-                disabled={routeBusy || locationSearchBusy !== null || !!pointPickMode || !!approvedRouteId || !routeOriginReady || !routeDestinationReady}
-                sx={{ whiteSpace: 'nowrap' }}
-              >
-                {routeBusy ? 'Finding…' : 'Find routes'}
-              </Button>
-            </Stack>
-            {routeOriginSuggestions.length > 0 && (
-              <Stack spacing={0.75} role="group" aria-label="Origin search results">
-                <Typography variant="caption" color="text.secondary">
-                  Origin matches from: {routeOriginSuggestions[0].query}
-                </Typography>
-                {routeOriginSuggestions.map((suggestion, index) => (
-                  <Button
-                    key={`origin-${suggestion.latitude}-${suggestion.longitude}-${index}`}
-                    variant={routeOriginPosition?.[0] === suggestion.latitude && routeOriginPosition[1] === suggestion.longitude ? 'contained' : 'outlined'}
-                    onClick={() => selectRouteLocation(suggestion, 'origin')}
-                    disabled={routeBusy || !!approvedRouteId}
-                    sx={{ justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none', whiteSpace: 'normal' }}
-                  >
-                    {suggestion.displayName}
-                  </Button>
-                ))}
-              </Stack>
-            )}
-            {routeDestinationSuggestions.length > 0 && (
-              <Stack spacing={0.75} role="group" aria-label="Destination search results">
-                <Typography variant="caption" color="text.secondary">
-                  Destination matches from: {routeDestinationSuggestions[0].query}
-                </Typography>
-                {routeDestinationSuggestions.map((suggestion, index) => (
-                  <Button
-                    key={`destination-${suggestion.latitude}-${suggestion.longitude}-${index}`}
-                    variant={routeDestinationPosition?.[0] === suggestion.latitude && routeDestinationPosition[1] === suggestion.longitude ? 'contained' : 'outlined'}
-                    onClick={() => selectRouteLocation(suggestion, 'destination')}
-                    disabled={routeBusy || !!approvedRouteId}
-                    sx={{ justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none', whiteSpace: 'normal' }}
-                  >
-                    {suggestion.displayName}
-                  </Button>
-                ))}
-              </Stack>
-            )}
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
-              <Button variant={pointPickMode === 'origin' ? 'contained' : 'outlined'} size="small" disabled={routeBusy || !!approvedRouteId} onClick={() => setPointPickMode('origin')}>Pick origin on map</Button>
-              <Typography variant="caption" color="text.secondary">{routeOriginPosition ? `Origin: ${routeOriginPosition[0].toFixed(6)}, ${routeOriginPosition[1].toFixed(6)}` : 'Origin coordinates not selected'}</Typography>
-              {routeOriginPosition && !routeOriginConfirmed && <Button size="small" variant="contained" disabled={routeBusy || !!approvedRouteId} onClick={() => { setRouteOriginConfirmed(true); setRouteMessage('Origin location confirmed on the map.') }}>Confirm origin on map</Button>}
-              <Button variant={pointPickMode === 'destination' ? 'contained' : 'outlined'} size="small" disabled={routeBusy || !!approvedRouteId} onClick={() => setPointPickMode('destination')}>Pick destination on map</Button>
-              <Typography variant="caption" color="text.secondary">{routeDestinationPosition ? `Destination: ${routeDestinationPosition[0].toFixed(6)}, ${routeDestinationPosition[1].toFixed(6)}` : 'Destination coordinates not selected'}</Typography>
-              {routeDestinationPosition && !routeDestinationConfirmed && <Button size="small" variant="contained" disabled={routeBusy || !!approvedRouteId} onClick={() => { setRouteDestinationConfirmed(true); setRouteMessage('Destination location confirmed on the map.') }}>Confirm destination on map</Button>}
-              {pointPickMode && <Chip size="small" color="info" label={`Click map to set ${pointPickMode}`} />}
-            </Stack>
-            <TextField
-              size="small"
-              type="number"
-              label="Route deviation tolerance (meters)"
-              value={routeCorridorMeters}
-              onChange={event => setRouteCorridorMeters(event.target.value)}
-              disabled={Boolean(approvedRouteId)}
-              slotProps={{ htmlInput: { min: 1, step: 10 } }}
-              sx={{ maxWidth: 320 }}
-              helperText="Saved with the approved journey; deviations beyond this distance are highlighted and alerted."
-            />
-            {routeChoices.length > 0 && (
-              <Stack spacing={1}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                  Route alternatives — review the available safety information and select the safest route
-                </Typography>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-                  {routeChoices.map((route, index) => {
-                    const selected = route.id === selectedRouteId
-                    const approved = route.id === approvedRouteId
-                    return (
-                      <Button
-                        key={route.id}
-                        variant={selected ? 'contained' : 'outlined'}
-                        color={approved ? 'success' : selected ? 'secondary' : 'primary'}
-                        disabled={routeBusy || Boolean(approvedRouteId)}
-                        aria-pressed={selected}
-                        onClick={() => {
-                          setSelectedRouteId(route.id)
-                          setRouteMessage(`Selected ${route.name}. Review and approve it when ready.`)
-                        }}
-                        sx={{ minWidth: { xs: '100%', md: 250 }, justifyContent: 'flex-start', textAlign: 'left', textTransform: 'none' }}
-                      >
-                        <Stack spacing={0.25} sx={{ alignItems: 'flex-start' }}>
-                          <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                            {approved ? 'Approved: ' : `Route ${index + 1}: `}{route.name}
-                          </Typography>
-                          <Typography variant="caption">
-                            {route.distanceKm === null ? 'Distance unavailable' : `${route.distanceKm.toFixed(1)} km`}
-                            {' · '}
-                            {route.durationMinutes === null ? 'Duration unavailable' : `${Math.round(route.durationMinutes)} min`}
-                          </Typography>
-                          <Typography variant="caption">
-                            {route.safetyScore !== null
-                              ? `Safety score: ${route.safetyScore}`
-                              : route.riskLevel
-                                ? `Risk: ${route.riskLevel}`
-                                : 'No safety rating supplied by backend'}
-                          </Typography>
-                        </Stack>
-                      </Button>
-                    )
-                  })}
-                </Stack>
-              </Stack>
-            )}
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-              {!approvedRouteId && routeChoices.length > 0 && (
-                <Button
+                  type="submit"
                   variant="contained"
-                  disabled={routeBusy || !selectedDeviceId || !currentRoute}
-                  onClick={() => void approveSelectedRoute()}
-                  sx={{ textTransform: 'none' }}
+                  startIcon={<RouteOutlined />}
+                  disabled={routeBusy || locationSearchBusy !== null || !!pointPickMode || !!approvedRouteId || !routeOriginReady || !routeDestinationReady}
+                  sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                 >
-                  {routeBusy ? 'Approving…' : 'Approve selected route'}
+                  {routeBusy ? 'Finding…' : 'Find routes'}
                 </Button>
+              </div>
+
+              {routeChoices.length > 0 && (
+                <div className="gf-route-options">
+                  <div className="gf-section-label">Route alternatives</div>
+                  <Typography variant="caption" className="gf-caption">Review the available safety information and select the safest route.</Typography>
+                  <div className="gf-route-list" role="group" aria-label="Route alternatives">
+                    {routeChoices.map((route, index) => {
+                      const selected = route.id === selectedRouteId
+                      const approved = route.id === approvedRouteId
+                      return (
+                        <button
+                          key={route.id}
+                          type="button"
+                          className={`gf-route-option${selected ? ' is-selected' : ''}${approved ? ' is-approved' : ''}`}
+                          disabled={routeBusy || Boolean(approvedRouteId)}
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setSelectedRouteId(route.id)
+                            setRouteMessage(`Selected ${route.name}. Review and approve it when ready.`)
+                          }}
+                        >
+                          <span className="gf-route-option-swatch" aria-hidden="true" />
+                          <span className="gf-route-option-body">
+                            <span className="gf-route-option-name">
+                              {approved ? 'Approved: ' : `Route ${index + 1}: `}{route.name}
+                            </span>
+                            <span className="gf-route-option-meta">
+                              {route.distanceKm === null ? 'Distance unavailable' : `${route.distanceKm.toFixed(1)} km`}
+                              {' · '}
+                              {route.durationMinutes === null ? 'Duration unavailable' : `${Math.round(route.durationMinutes)} min`}
+                            </span>
+                            <span className="gf-route-option-meta">
+                              {route.safetyScore !== null
+                                ? `Safety score: ${route.safetyScore}`
+                                : route.riskLevel
+                                  ? `Risk: ${route.riskLevel}`
+                                  : 'No safety rating supplied by backend'}
+                            </span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
               )}
-              {approvedJourneyId && ['SCHEDULED', 'APPROVED', 'PAUSED'].includes(journeyStatus) && (
-                <Button variant="contained" disabled={routeBusy} onClick={() => void startApprovedJourney()} sx={{ textTransform: 'none' }}>
-                  {routeBusy ? 'Starting…' : 'Start journey'}
-                </Button>
+
+              {((!approvedRouteId && routeChoices.length > 0) ||
+                (approvedJourneyId && ['SCHEDULED', 'APPROVED', 'PAUSED'].includes(journeyStatus)) ||
+                (approvedJourneyId && journeyIsLive)) && (
+                <div className="gf-form-actions">
+                  {!approvedRouteId && routeChoices.length > 0 && (
+                    <Button
+                      variant="contained"
+                      disabled={routeBusy || !selectedDeviceId || !currentRoute}
+                      onClick={() => void approveSelectedRoute()}
+                    >
+                      {routeBusy ? 'Approving…' : 'Approve selected route'}
+                    </Button>
+                  )}
+                  {approvedJourneyId && ['SCHEDULED', 'APPROVED', 'PAUSED'].includes(journeyStatus) && (
+                    <Button variant="contained" startIcon={<PlayArrowRounded />} disabled={routeBusy} onClick={() => void startApprovedJourney()}>
+                      {routeBusy ? 'Starting…' : 'Start journey'}
+                    </Button>
+                  )}
+                  {approvedJourneyId && journeyIsLive && (
+                    <Button variant="outlined" color="error" disabled={routeBusy} onClick={() => void completeApprovedJourney()}>
+                      {routeBusy ? 'Completing…' : 'Complete journey'}
+                    </Button>
+                  )}
+                </div>
               )}
-              {approvedJourneyId && journeyIsLive && (
-                <Button variant="outlined" color="error" disabled={routeBusy} onClick={() => void completeApprovedJourney()} sx={{ textTransform: 'none' }}>
-                  {routeBusy ? 'Completing…' : 'Complete journey'}
-                </Button>
+
+              {(routeMessage || journeyMonitorError || currentRouteDeviationActive || (approvedRoutePoints.length > 1 && routeToleranceMeters === null)) && (
+                <Stack spacing={1}>
+                  {routeMessage && <Alert severity={/not found|failed|invalid|outside/i.test(routeMessage) ? 'error' : routeMessage.toLowerCase().includes('approved') || routeMessage.toLowerCase().includes('status:') ? 'success' : 'info'}>{routeMessage}</Alert>}
+                  {journeyMonitorError && <Alert severity="warning">{journeyMonitorError}</Alert>}
+                  {currentRouteDeviationActive && (
+                    <Alert severity="error">
+                      Route deviation detected: the current verified GPS fix is {Math.round(currentRouteDeviationMeters ?? 0)} m from the approved route, beyond the {effectiveToleranceMeters} m tolerance.
+                    </Alert>
+                  )}
+                  {approvedRoutePoints.length > 1 && routeToleranceMeters === null && (
+                    <Alert severity="warning">
+                      No saved route-deviation tolerance for this journey; the backend default of {BACKEND_DEFAULT_CORRIDOR_METERS} m is used.
+                    </Alert>
+                  )}
+                </Stack>
               )}
-            </Stack>
-            {routeMessage && <Alert severity={/not found|failed|invalid|outside/i.test(routeMessage) ? 'error' : routeMessage.toLowerCase().includes('approved') || routeMessage.toLowerCase().includes('status:') ? 'success' : 'info'}>{routeMessage}</Alert>}
-            {journeyMonitorError && <Alert severity="warning">{journeyMonitorError}</Alert>}
-            {currentRouteDeviationActive && (
-              <Alert severity="error">
-                Route deviation detected: the current verified GPS fix is {Math.round(currentRouteDeviationMeters ?? 0)} m from the approved route, beyond the {effectiveToleranceMeters} m tolerance.
-              </Alert>
-            )}
-            {approvedRoutePoints.length > 1 && routeToleranceMeters === null && (
-              <Alert severity="warning">
-                This journey has no saved route-deviation tolerance, so the backend default of {BACKEND_DEFAULT_CORRIDOR_METERS} m is used for deviation detection.
-              </Alert>
-            )}
-            <Box sx={{ borderTop: '1px solid #e2e8f0', pt: 1.5 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.75 }}>Journey status</Typography>
-              <FormControl size="small" fullWidth sx={{ mb: 1.25, maxWidth: 600 }}>
+            </Box>
+          </section>
+
+          <section className="tg-card">
+            <header className="tg-card-header">
+              <div>
+                <h2 className="tg-card-title">Journey status &amp; history</h2>
+                <p className="tg-card-subtitle">Monitor the active journey or replay a past one.</p>
+              </div>
+            </header>
+            <div className="tg-card-body">
+              <FormControl size="small" fullWidth>
                 <InputLabel id="journey-history-label">Journey history / playback</InputLabel>
                 <Select
                   labelId="journey-history-label"
@@ -2482,51 +3178,38 @@ function GeofencesPage() {
                     )
                   })}
                 </Select>
-                {journeyHistoryError && <Typography variant="caption" color="error">{journeyHistoryError}</Typography>}
+                {journeyHistoryError && <Typography variant="caption" color="error" sx={{ mt: 0.5 }}>{journeyHistoryError}</Typography>}
               </FormControl>
-              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-                <Chip size="small" label={`Journey: ${journeyRecord?.status ? String(journeyRecord.status).toUpperCase().replace(/_/g, ' ') : journeyInactive ? 'NOT STARTED' : 'UNKNOWN'}`} />
-                <Chip size="small" color={hasCurrentGps ? 'success' : selectedMapLocation?.verified ? 'warning' : 'default'} label={`GPS: ${hasCurrentGps ? 'LIVE' : selectedMapLocation?.verified ? 'STALE' : 'UNAVAILABLE'}`} />
-                <Chip size="small" label={`Journey feed: ${journeyLiveDetails ? 'RESPONDING' : journeyInactive ? 'NOT STARTED' : 'UNKNOWN'}`} />
-                <Chip size="small" label={`Last location update: ${selectedMapLocation?.timestamp == null ? 'UNKNOWN' : new Date(selectedMapLocation.timestamp).toLocaleString()}`} />
-                <Chip size="small" color={backendRouteDeviationActive || currentRouteDeviationActive ? 'error' : activeMonitoringAlert ? 'warning' : 'default'} label={`Active alert: ${backendRouteDeviationActive || currentRouteDeviationActive ? 'ROUTE DEVIATION' : activeMonitoringAlert ? 'YES' : 'NONE'}`} />
-              </Stack>
-              {journeyEventHistory.length > 0 && (
-                <Stack spacing={0.5} sx={{ mt: 1.25 }}>
-                  <Typography variant="caption" sx={{ fontWeight: 700 }}>Journey and geofence event history</Typography>
-                  {journeyEventHistory.slice(0, 8).map((event, index) => (
-                    <Typography key={alertId(event) || `${alertType(event)}-${index}`} variant="caption" color="text.secondary">
-                      {formatTime(String(event.event_time ?? event.created_at ?? ''))} · {alertType(event) || 'Monitoring event'} · {String(event.message ?? event.title ?? 'Event recorded')}
-                    </Typography>
-                  ))}
-                </Stack>
-              )}
+
               {fullTravelledRoute.length > 0 && (
-                <Stack spacing={0.75} sx={{ mt: 1.5, maxWidth: 620 }}>
-                  <Typography variant="caption" sx={{ fontWeight: 700 }}>
-                    Journey playback · {fullTravelledRoute.length} verified GPS point{fullTravelledRoute.length === 1 ? '' : 's'}
-                  </Typography>
-                  <Stack direction="row" spacing={1}>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={fullTravelledRoute.length < 2}
-                      onClick={() => {
-                        if (playbackPlaying) {
-                          setPlaybackPlaying(false)
-                          return
-                        }
-                        const atEnd = playbackIndex === fullTravelledRoute.length - 1
-                        setPlaybackIndex(atEnd || playbackIndex === null ? 0 : playbackIndex)
-                        setPlaybackPlaying(true)
-                      }}
-                    >
-                      {playbackPlaying ? 'Pause' : 'Play'}
-                    </Button>
-                    <Button size="small" variant="text" onClick={() => { setPlaybackPlaying(false); setPlaybackIndex(null) }}>
-                      Show full journey
-                    </Button>
-                  </Stack>
+                <div className="gf-playback">
+                  <div className="gf-playback-head">
+                    <span className="gf-section-label">
+                      Playback · {fullTravelledRoute.length} verified GPS point{fullTravelledRoute.length === 1 ? '' : 's'}
+                    </span>
+                    <Stack direction="row" spacing={0.5}>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={playbackPlaying ? <PauseRounded /> : <PlayArrowRounded />}
+                        disabled={fullTravelledRoute.length < 2}
+                        onClick={() => {
+                          if (playbackPlaying) {
+                            setPlaybackPlaying(false)
+                            return
+                          }
+                          const atEnd = playbackIndex === fullTravelledRoute.length - 1
+                          setPlaybackIndex(atEnd || playbackIndex === null ? 0 : playbackIndex)
+                          setPlaybackPlaying(true)
+                        }}
+                      >
+                        {playbackPlaying ? 'Pause' : 'Play'}
+                      </Button>
+                      <Button size="small" variant="text" onClick={() => { setPlaybackPlaying(false); setPlaybackIndex(null) }}>
+                        Show full journey
+                      </Button>
+                    </Stack>
+                  </div>
                   <Slider
                     size="small"
                     min={0}
@@ -2539,118 +3222,100 @@ function GeofencesPage() {
                     }}
                     aria-label="Journey playback position"
                   />
-                </Stack>
+                </div>
               )}
-            </Box>
-          </Stack>
-        </CardContent>
-      </Card>
 
-      {activeMonitoringAlert && (
-        <Alert
-          severity={backendRouteDeviationActive || String(activeMonitoringAlert.severity ?? '').toUpperCase() === 'CRITICAL' ? 'error' : 'warning'}
-          action={(
-            <Stack direction="row" spacing={0.5}>
-              <Button color="inherit" size="small" onClick={silenceActiveMonitoringAlert} disabled={!activeMonitoringAlertId || silencedAlertId === activeMonitoringAlertId}>Silence</Button>
-              <Button color="inherit" size="small" onClick={() => void acknowledgeActiveMonitoringAlert()} disabled={alertActionBusy || !activeMonitoringAlertId}>{alertActionBusy ? 'Saving…' : 'Acknowledge'}</Button>
-            </Stack>
-          )}
-        >
-          <strong>{String(activeMonitoringAlert.title ?? activeMonitoringAlert.event_type ?? activeMonitoringAlert.alert_type ?? activeMonitoringAlert.type ?? 'Monitoring alert')}</strong>
-          <Typography variant="body2">{String(activeMonitoringAlert.message ?? 'Backend alert received.')}</Typography>
-          <Typography variant="caption" color="text.secondary">Alert ID: {activeMonitoringAlertId || 'Unavailable'} · {formatTime(String(activeMonitoringAlert.event_time ?? activeMonitoringAlert.created_at ?? ''))}</Typography>
-          {alertActionError && <Typography variant="body2" role="alert" sx={{ mt: 0.5 }}>{alertActionError}</Typography>}
-        </Alert>
-      )}
-      {backendRouteDeviationActive && (
-        <Alert severity="info">
-          The backend confirmed a route deviation alert. Red route segments require deviation geometry from the journey path API; its current frontend response type is undocumented (`unknown`), so no deviation path is inferred from GPS points.
-        </Alert>
-      )}
+              <div className="gf-section-label" style={{ marginTop: 16 }}>
+                {journeyRecord ? `Events for this journey (${journeyEventHistory.length})` : 'Recent geofence events'}
+              </div>
+              {journeyEventHistory.length > 0 ? (
+                <ol className="gf-timeline">
+                  {journeyEventHistory.slice(0, journeyRecord ? 50 : 8).map((event, index) => (
+                    <li key={alertId(event) || `${alertType(event)}-${index}`}>
+                      <span className="gf-timeline-time">{formatTime(String(event.event_time ?? event.created_at ?? ''))}</span>
+                      <span className="gf-timeline-type">{assetAlertTitle(alertType(event)) ?? (alertType(event) || 'Monitoring event')}</span>
+                      <span className="gf-timeline-text">{String(event.message ?? event.title ?? 'Event recorded')}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <Typography variant="caption" className="gf-caption gf-caption--block">No journey events recorded yet.</Typography>
+              )}
+            </div>
+          </section>
 
-      <Card sx={{ border: '1px solid #e2e8f0', boxShadow: 'none' }}>
-        <CardContent>
-          {deviceParam && requestedDevice && !assignmentLoading && !assignmentError && assignedGeofences.length === 0 && (
-            <Alert severity="info" sx={{ mb: 1.5 }}>No saved geofences are assigned to this device.</Alert>
-          )}
-          {deviceParam && requestedDevice && assignmentError && (
-            <Alert severity="warning" sx={{ mb: 1.5 }}>Unable to confirm which saved geofences are assigned to this device: {assignmentError}</Alert>
-          )}
           {requestedDevice && (
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<MyLocationOutlined />}
-                disabled={!selectedMapLocation}
-                onClick={() => setFocusDeviceRequest(request => request + 1)}
-                sx={{ textTransform: 'none' }}
-              >
-                Focus Device
-              </Button>
-            </Box>
+            <section className="tg-card">
+              <header className="tg-card-header">
+                <div>
+                  <h2 className="tg-card-title">Assigned geofences</h2>
+                  <p className="tg-card-subtitle">Live evaluation for {requestedDevice.device_name ?? requestedDevice.device_id}</p>
+                </div>
+                {!assignmentLoading && !assignmentError && <span className="gf-count">{assignedGeofences.length}</span>}
+              </header>
+              <div className="tg-card-body">
+                {assignmentLoading && <Typography variant="caption" className="gf-caption">Verifying geofence assignment…</Typography>}
+                {assignmentError && <Alert severity="warning">Unable to confirm geofence assignment: {assignmentError}</Alert>}
+                {!assignmentLoading && !assignmentError && assignedGeofences.length === 0 && (
+                  <div className="tg-empty gf-empty-compact">
+                    <div className="tg-empty-icon"><FenceOutlined /></div>
+                    <div className="tg-empty-title">No geofences assigned</div>
+                    <div className="tg-empty-text">No saved geofences are assigned to this device. Status remains Unknown.</div>
+                  </div>
+                )}
+                {!assignmentLoading && assignedGeofences.length > 0 && (
+                  <ul className="gf-zone-list">
+                    {zoneEvaluations.map(({ fence, result }) => {
+                      const inclusion = fence.fence_type?.toLowerCase() === 'inclusion'
+                      return (
+                        <li key={fence.id} className={String(fence.id) === String(selectedGeofenceId) ? 'is-selected' : undefined}>
+                          <button type="button" onClick={() => setSelectedGeofenceId(fence.id)}>
+                            <span className="gf-zone-swatch" style={{ color: inclusion ? '#0f9f6e' : '#d92d20' }} aria-hidden="true" />
+                            <span className="gf-zone-name">
+                              {fence.name}
+                              <span className="gf-zone-meta">{inclusion ? 'Inclusion' : 'Exclusion'} · Assigned</span>
+                            </span>
+                            <StatusBadge tone={result?.state === 'Violation' ? 'danger' : result?.state ? 'success' : 'neutral'}>
+                              {result?.state ?? 'Unknown'}
+                            </StatusBadge>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            </section>
           )}
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            Compare route options on the map. Click a route line or choose an alternative above; the approved route is green, the verified GPS track is blue, and out-of-tolerance travelled segments are red.
-          </Typography>
-          <GeofenceMap
-            device={requestedDevice}
-            devices={devices ?? []}
-            geofences={deviceParam ? assignedGeofences : geofences ?? []}
-            deviceLocation={selectedMapLocation}
-            selectedGeofenceId={selectedGeofenceId}
-            violationActive={violationActive}
-            focusRequest={focusDeviceRequest}
-            approvedRoute={approvedRoutePoints}
-            travelledRoute={travelledRoute}
-            deviationRoute={deviationRoute}
-            backendDeviationLocation={backendDeviationLocation}
-            routeOptions={routeChoices}
-            selectedRouteId={approvedRouteId ?? selectedRouteId}
-            approvedRouteId={approvedRouteId}
-            fitRoutesRequest={fitRoutesRequest}
-            pointPickMode={pointPickMode}
-            routeEndpoints={routeEndpoints}
-            focusRoutePoint={routeMapFocusPoint}
-            onMapPointPick={handleRouteMapPointPick}
-            onRouteSelect={handleRouteMapSelect}
-          />
-          <Stack direction="row" spacing={2} sx={{ mt: 1.5, flexWrap: 'wrap' }}>
-            <Typography variant="caption" color="success.main">Green line: approved route</Typography>
-            <Typography variant="caption" sx={{ color: '#7c3aed' }}>Purple line: selected route before approval</Typography>
-            <Typography variant="caption" color="text.secondary">Dashed gray lines: other route options</Typography>
-            <Typography variant="caption" color="primary.main">Blue line: verified actual GPS path</Typography>
-            <Typography variant="caption" color="error.main">Red line: actual path outside the configured tolerance</Typography>
-            <Typography variant="caption" color="error.main">Red dot: backend-confirmed deviation location (when verified coordinates are supplied)</Typography>
-            <Typography variant="caption" color="text.secondary">Blue marker: current GPS fix · gray marker: stale last-known GPS</Typography>
-            <Typography variant="caption" color="success.main">Green boundary: inclusion</Typography>
-            <Typography variant="caption" color="error.main">Red boundary: exclusion</Typography>
-            <Typography variant="caption" color="text.secondary">Gray boundary: inactive</Typography>
-          </Stack>
-        </CardContent>
-      </Card>
+        </Box>
+      </Box>
 
-      <Card sx={{ border: '1px solid #e2e8f0', boxShadow: 'none' }}>
-        <CardContent sx={{ overflowX: 'auto', p: 0 }}>
-          <Box sx={{ p: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>Configured geofences</Typography>
-            <TextField
-              size="small"
-              label="Search geofences"
-              value={search}
-              onChange={event => setSearch(event.target.value)}
-              sx={{ minWidth: 240 }}
-            />
-          </Box>
-          <Table sx={{ minWidth: 950 }}>
-            <TableHead sx={{ bgcolor: '#f8fafc' }}>
+      <section className="tg-card">
+        <header className="tg-card-header">
+          <div>
+            <h2 className="tg-card-title">Configured geofences</h2>
+            <p className="tg-card-subtitle">Tick geofences to show only those on the map; untick all to show every geofence.</p>
+          </div>
+          <TextField
+            size="small"
+            placeholder="Search geofences"
+            aria-label="Search geofences"
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            sx={{ minWidth: { xs: '100%', sm: 260 } }}
+            slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment> } }}
+          />
+        </header>
+        <div className="gf-table-scroll">
+          <Table size="small" sx={{ minWidth: 900 }}>
+            <TableHead>
               <TableRow>
-                <TableCell sx={{ fontWeight: 700 }}>Geofence</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Shape / alarms</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Assigned devices</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Center / points</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
-                <TableCell sx={{ fontWeight: 700 }} align="right">Actions</TableCell>
+                <TableCell>Geofence</TableCell>
+                <TableCell>Shape / alarms</TableCell>
+                <TableCell>Assigned devices</TableCell>
+                <TableCell>Center / points</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -2661,93 +3326,121 @@ function GeofencesPage() {
                   fence.devices?.map(item => typeof item === 'object' ? item.device_id ?? String(item.id) : String(item)) ??
                   (fence.assigned_device_id ? [fence.assigned_device_id] : [])
                 const polygonCount = fence.polygon_coordinates?.length ?? 0
+                const inclusion = fence.fence_type?.toLowerCase() === 'inclusion'
                 return (
-                  <TableRow key={fence.id} hover onClick={() => setSelectedGeofenceId(fence.id)} sx={{ cursor: 'pointer' }}>
+                  <TableRow
+                    key={fence.id}
+                    hover
+                    selected={activeMapSelection.includes(String(fence.id))}
+                    onClick={() => toggleMapFence(fence.id)}
+                    sx={{ cursor: 'pointer' }}
+                  >
                     <TableCell>
-                      <Typography sx={{ fontWeight: 600 }}>{fence.name}</Typography>
-                      {fence.description && <Typography variant="caption" sx={{ display: 'block' }} color="text.secondary">{fence.description}</Typography>}
+                      <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+                        <Checkbox
+                          size="small"
+                          checked={activeMapSelection.includes(String(fence.id))}
+                          onClick={event => event.stopPropagation()}
+                          onChange={() => toggleMapFence(fence.id)}
+                          slotProps={{ input: { 'aria-label': `Show ${fence.name} on the map` } }}
+                          sx={{ p: 0.25, color: !fenceActive ? '#94a3b8' : inclusion ? '#0f9f6e' : '#d92d20' }}
+                        />
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>{fence.name}</Typography>
+                          {fence.description && <Typography variant="caption" sx={{ display: 'block' }} color="text.secondary">{fence.description}</Typography>}
+                        </Box>
+                      </Stack>
                     </TableCell>
                     <TableCell>
-                      <Chip size="small" label={(fence.type ?? 'CIRCLE').toUpperCase()} sx={{ mb: 0.5, fontWeight: 600 }} />
-                      <Typography variant="caption" sx={{ display: 'block' }}>
+                      <Typography variant="body2" sx={{ fontWeight: 500 }}>{humanizeStatus(fence.type ?? 'CIRCLE')}</Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textTransform: 'capitalize' }}>
                         {getAlarmType(fence).replaceAll('_', ' ')}
                       </Typography>
                     </TableCell>
                     <TableCell>
                       {assignments.length
-                        ? assignments.map(id => <Chip key={String(id)} size="small" label={devices?.find(d => d.device_id === String(id))?.device_name ?? id} sx={{ mr: 0.5, mb: 0.5 }} />)
-                        : 'None'}
+                        ? assignments.map(id => <Chip key={String(id)} size="small" variant="outlined" label={devices?.find(d => d.device_id === String(id))?.device_name ?? id} sx={{ mr: 0.5, mb: 0.5 }} />)
+                        : <Typography variant="body2" color="text.secondary">None</Typography>}
                     </TableCell>
-                    <TableCell sx={{ fontFamily: 'monospace' }}>
+                    <TableCell className="gf-mono">
                       {(fence.type ?? 'CIRCLE').toUpperCase() === 'POLYGON'
                         ? `${polygonCount} vertices`
                         : center ? `${center[0].toFixed(5)}, ${center[1].toFixed(5)} · ${fence.radius_meters ?? fence.radius_m ?? '—'} m` : 'Not set'}
                     </TableCell>
                     <TableCell>
-                      <Chip label={fenceActive ? 'Active' : 'Inactive'} size="small" color={fenceActive ? 'success' : 'default'} />
+                      <StatusBadge tone={fenceActive ? 'success' : 'neutral'}>{fenceActive ? 'Active' : 'Inactive'}</StatusBadge>
                     </TableCell>
                     <TableCell align="right" onClick={event => event.stopPropagation()}>
                       <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
-                        <Button size="small" startIcon={<EditOutlined />} onClick={() => openEditDialog(fence)} sx={{ textTransform: 'none' }}>Edit</Button>
-                        <Button size="small" onClick={() => void handleToggle(fence)} sx={{ textTransform: 'none' }}>{fenceActive ? 'Disable' : 'Enable'}</Button>
-                        <Button size="small" color="error" startIcon={<DeleteOutlined />} onClick={() => setDeleteTarget(fence)} sx={{ textTransform: 'none' }}>Delete</Button>
+                        <Button size="small" startIcon={<EditOutlined />} onClick={() => openEditDialog(fence)}>Edit</Button>
+                        <Button size="small" color="inherit" onClick={() => void handleToggle(fence)}>{fenceActive ? 'Disable' : 'Enable'}</Button>
+                        <Button size="small" color="error" startIcon={<DeleteOutlined />} onClick={() => setDeleteTarget(fence)}>Delete</Button>
                       </Stack>
                     </TableCell>
                   </TableRow>
                 )
               })}
               {geofences && visibleGeofences.length === 0 && (
-                <TableRow><TableCell colSpan={6}><ApiFeedback loading={false} error="" empty emptyMessage="No matching geofences." /></TableCell></TableRow>
+                <TableRow>
+                  <TableCell colSpan={6} sx={{ borderBottom: 'none' }}>
+                    <div className="tg-empty">
+                      <div className="tg-empty-icon"><FenceOutlined /></div>
+                      <div className="tg-empty-title">No matching geofences.</div>
+                      <div className="tg-empty-text">Adjust the search or create a new geofence.</div>
+                    </div>
+                  </TableCell>
+                </TableRow>
               )}
             </TableBody>
           </Table>
-          {!geofences && <ApiFeedback loading={loading} error={error} empty={false} emptyMessage="" />}
-        </CardContent>
-      </Card>
+        </div>
+        {!geofences && <Box sx={{ p: 2 }}><ApiFeedback loading={loading} error={error} empty={false} emptyMessage="" /></Box>}
+      </section>
 
-      <Card sx={{ border: '1px solid #e2e8f0', boxShadow: 'none' }}>
-        <CardContent sx={{ p: 0 }}>
-          <Box sx={{ p: 2 }}>
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>Recent geofence alerts</Typography>
-            <Typography variant="body2" color="text.secondary">
+      <section className="tg-card">
+        <header className="tg-card-header">
+          <div>
+            <h2 className="tg-card-title">Recent geofence alerts</h2>
+            <p className="tg-card-subtitle">
               {journeyWindow?.start != null
                 ? `Geofence entry/exit and route deviation alerts from start to end of journey ${journeyWindow.id}.`
                 : 'Entry and exit events from the backend alert history.'}
-            </Typography>
-          </Box>
-          <Table sx={{ minWidth: 800 }}>
-            <TableHead sx={{ bgcolor: '#f8fafc' }}>
+            </p>
+          </div>
+        </header>
+        <div className="gf-table-scroll">
+          <Table size="small" sx={{ minWidth: 800 }}>
+            <TableHead>
               <TableRow>
-                <TableCell sx={{ fontWeight: 700 }}>Time</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Device / Geofence</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Event</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Severity / status</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Actions</TableCell>
+                <TableCell>Time</TableCell>
+                <TableCell>Device / Geofence</TableCell>
+                <TableCell>Event</TableCell>
+                <TableCell>Severity / status</TableCell>
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {geofenceAlerts && alertTableRows.map(row => {
+              {geofenceAlerts && alertTableRows.slice(alertPageStart, alertPageEnd).map(row => {
                 const status = row.status.toLowerCase()
                 const busyKey = row.kind === 'geofence' ? row.actionId : row.actionId || row.key
                 const actionable = row.kind !== 'marker' && Boolean(row.actionId)
                 return (
                   <TableRow key={row.key} hover>
-                    <TableCell>{formatTime(row.time)}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }} className="gf-mono">{formatTime(row.time)}</TableCell>
                     <TableCell>
-                      <Typography variant="body2">{row.device}</Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 500 }}>{row.device}</Typography>
                       <Typography variant="caption" color="text.secondary">{row.context}</Typography>
                     </TableCell>
                     <TableCell>{row.message}</TableCell>
                     <TableCell>
-                      <Chip
-                        size="small"
-                        color={row.deviation ? 'error' : 'default'}
-                        label={`${row.severity} · ${row.status}`}
-                      />
+                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                        <StatusBadge tone={severityTone(row.severity, Boolean(row.deviation))}>{row.severity}</StatusBadge>
+                        <Typography variant="caption" color="text.secondary">{row.status}</Typography>
+                      </Stack>
                     </TableCell>
-                    <TableCell>
+                    <TableCell align="right">
                       {actionable && (
-                        <Stack direction="row" spacing={0.5}>
+                        <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
                           {status !== 'acknowledged' && status !== 'resolved' && (
                             <Button size="small" disabled={alertBusyId === busyKey} onClick={() => void handleAlertRowAction(row, 'acknowledge')}>Acknowledge</Button>
                           )}
@@ -2761,18 +3454,54 @@ function GeofencesPage() {
                 )
               })}
               {geofenceAlerts && alertTableRows.length === 0 && (
-                <TableRow><TableCell colSpan={5}><ApiFeedback loading={false} error="" empty emptyMessage="No geofence alerts recorded." /></TableCell></TableRow>
+                <TableRow>
+                  <TableCell colSpan={5} sx={{ borderBottom: 'none' }}>
+                    <div className="tg-empty">
+                      <div className="tg-empty-icon"><NotificationsNoneOutlined /></div>
+                      <div className="tg-empty-title">No geofence alerts recorded.</div>
+                      <div className="tg-empty-text">Entry, exit and route deviation alerts will appear here.</div>
+                    </div>
+                  </TableCell>
+                </TableRow>
               )}
             </TableBody>
           </Table>
-          {!geofenceAlerts && <ApiFeedback loading={alertsLoading} error={alertsError} empty={false} emptyMessage="" />}
-        </CardContent>
-      </Card>
+        </div>
+        {geofenceAlerts && (
+          <div className="gf-pager">
+            <IconButton
+              size="small"
+              className="gf-pager-btn"
+              aria-label="Previous alerts page"
+              disabled={currentAlertPage === 0}
+              onClick={() => setAlertPage(currentAlertPage - 1)}
+            >
+              <ChevronLeftOutlined fontSize="small" />
+            </IconButton>
+            <span className="gf-pager-label">
+              Showing {alertTableRows.length ? alertPageStart + 1 : 0} to {alertPageEnd} of {alertTableRows.length} alerts
+            </span>
+            <IconButton
+              size="small"
+              className="gf-pager-btn"
+              aria-label="Next alerts page"
+              disabled={currentAlertPage + 1 >= alertPageCount}
+              onClick={() => setAlertPage(currentAlertPage + 1)}
+            >
+              <ChevronRightOutlined fontSize="small" />
+            </IconButton>
+          </div>
+        )}
+        {!geofenceAlerts && <Box sx={{ p: 2 }}><ApiFeedback loading={alertsLoading} error={alertsError} empty={false} emptyMessage="" /></Box>}
+      </section>
 
       <Dialog open={dialogOpen} onClose={() => !actionBusy && setDialogOpen(false)} fullWidth maxWidth="md">
         <Box component="form" onSubmit={handleSave}>
-          <DialogTitle sx={{ fontWeight: 700, borderBottom: '1px solid #e2e8f0' }}>
+          <DialogTitle sx={{ fontWeight: 600, borderBottom: '1px solid var(--tg-border)' }}>
             {editingFence ? 'Edit geofence' : 'Create geofence'}
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+              Click the map to place a circle center or add polygon vertices. Drag the blue handle to move a circle; drag the amber handle to resize it. No address is sent to a third-party geocoder.
+            </Typography>
           </DialogTitle>
           <DialogContent sx={{ pt: 2.5 }}>
             <Stack spacing={2.5}>
@@ -2863,7 +3592,7 @@ function GeofencesPage() {
                   />
                 </Stack>
               ) : (
-                <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
                   <Typography variant="body2" color="text.secondary">
                     Click the map to add boundary points. {draft?.polygon.length ?? 0} point(s); at least 3 required.
                   </Typography>
@@ -2871,6 +3600,7 @@ function GeofencesPage() {
                 </Stack>
               )}
               {draft && (
+                <Box className="gf-dialog-map">
                 <GeofenceMap
                   geofences={geofences ?? []}
                   draft={draft}
@@ -2878,6 +3608,7 @@ function GeofencesPage() {
                   onDraftChange={setDraft}
                   selectedGeofenceId={editingFence?.id}
                 />
+                </Box>
               )}
               <FormControlLabel
                 control={<Checkbox checked={active} onChange={event => setActive(event.target.checked)} />}
@@ -2885,9 +3616,9 @@ function GeofencesPage() {
               />
             </Stack>
           </DialogContent>
-          <DialogActions sx={{ p: 2, pt: 1, borderTop: '1px solid #e2e8f0' }}>
-            <Button onClick={() => setDialogOpen(false)} disabled={actionBusy} sx={{ textTransform: 'none' }}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={actionBusy || !name.trim()} sx={{ bgcolor: '#0284c7', textTransform: 'none', px: 2.5 }}>
+          <DialogActions sx={{ px: 3, py: 2, borderTop: '1px solid var(--tg-border)' }}>
+            <Button color="inherit" onClick={() => setDialogOpen(false)} disabled={actionBusy}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={actionBusy || !name.trim()} sx={{ px: 2.5 }}>
               {actionBusy ? 'Saving…' : editingFence ? 'Save changes' : 'Create geofence'}
             </Button>
           </DialogActions>
@@ -2895,16 +3626,16 @@ function GeofencesPage() {
       </Dialog>
 
       <Dialog open={Boolean(deleteTarget)} onClose={() => !actionBusy && setDeleteTarget(null)}>
-        <DialogTitle>Delete geofence?</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 600 }}>Delete geofence?</DialogTitle>
         <DialogContent>
           <Typography>Delete “{deleteTarget?.name}”? This cannot be undone.</Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleteTarget(null)} disabled={actionBusy}>Cancel</Button>
+          <Button color="inherit" onClick={() => setDeleteTarget(null)} disabled={actionBusy}>Cancel</Button>
           <Button color="error" variant="contained" onClick={() => void handleDelete()} disabled={actionBusy}>Delete</Button>
         </DialogActions>
       </Dialog>
-    </Stack>
+    </Box>
   )
 }
 

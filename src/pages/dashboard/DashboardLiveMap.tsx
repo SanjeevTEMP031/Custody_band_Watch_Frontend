@@ -17,10 +17,10 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Maximize2, Minimize2, Radio, Compass } from 'lucide-react'
+import { Maximize2, Minimize2, Compass, LocateFixed, Route, Smartphone, ChevronDown } from 'lucide-react'
 import {
   getGpsHistory,
   getLatestGpsSnapshot,
@@ -52,12 +52,40 @@ import {
   type GpsTrailState,
 } from '../../services/gpsTrail'
 import { Link } from 'react-router-dom'
+import { isDeviceOnline } from '../../utils/deviceOnline'
+// Close, street-level view used when the dashboard opens on a device and its trail.
+const DEVICE_FOCUS_ZOOM = 18
+const TRAIL_FIT_MAX_ZOOM = 19
+
+/**
+ * Centre the map on a trail at a close street-level zoom. A short trail is framed fully
+ * (up to TRAIL_FIT_MAX_ZOOM); a longer one stays at DEVICE_FOCUS_ZOOM and may run past the edges.
+ */
+function focusTrail(map: L.Map | null, points: [number, number][]) {
+  if (!map || points.length === 0) return
+  if (points.length === 1) {
+    map.setView(points[0], DEVICE_FOCUS_ZOOM)
+    return
+  }
+  const bounds = L.latLngBounds(points)
+  const fitZoom = map.getBoundsZoom(bounds, false, L.point(60, 60))
+  map.setView(bounds.getCenter(), Math.min(TRAIL_FIT_MAX_ZOOM, Math.max(DEVICE_FOCUS_ZOOM, fitZoom)))
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface DashboardLiveMapProps {
   devices: Device[]
   onSelectDevice?: (device: Device) => void
   selectedDeviceId?: number | string | null
+  /** Floating content in the map's top-left corner (e.g. fleet KPI tiles). */
+  overlayTopLeft?: ReactNode
+  /** Floating panel docked to the map's right edge (e.g. recent alerts). */
+  sidePanel?: ReactNode
+  /** When true the side panel is shown as a small tab and the map uses the freed width. */
+  sidePanelCollapsed?: boolean
+  /** Extra toolbar items (search, page links) shown between the wearer picker and the map buttons. */
+  toolbarExtra?: ReactNode
 }
 
 /**
@@ -354,12 +382,7 @@ function createPopupHtml(
   overrides?: Partial<GpsLocation>
 ): string {
   const d = device as any
-  const isOnline =
-    d.online === true ||
-    d.is_online === true ||
-    d.is_active === true ||
-    String(device.status || d.connection_status || '').toLowerCase() === 'online' ||
-    String(device.status || '').toLowerCase() === 'active'
+  const isOnline = isDeviceOnline(d)
 
   const recordedAt =
     overrides?.recorded_at ??
@@ -485,6 +508,10 @@ export default function DashboardLiveMap({
   devices,
   onSelectDevice,
   selectedDeviceId,
+  overlayTopLeft,
+  sidePanel,
+  sidePanelCollapsed = false,
+  toolbarExtra,
 }: DashboardLiveMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<L.Map | null>(null)
@@ -506,15 +533,15 @@ export default function DashboardLiveMap({
   const devicesRef = useRef(devices)
   const onSelectDeviceRef = useRef(onSelectDevice)
 
-  const [mapStyle, setMapStyle] = useState<'standard' | 'humanitarian' | 'voyager'>('standard')
+  // The dashboard always uses the standard OpenStreetMap street tiles.
+  const mapStyle = 'standard' as const
   const [isFullscreen, setIsFullscreen] = useState(false)
+  // Device card stays hidden until opened from the toolbar.
+  const [deviceCardCollapsed, setDeviceCardCollapsed] = useState(true)
   const [mapForTracking, setMapForTracking] = useState<L.Map | null>(null)
   const [apiVerifiedMarkerIds, setApiVerifiedMarkerIds] = useState<Set<string>>(() => new Set())
   const [apiLastReportedLocations, setApiLastReportedLocations] = useState<
     Map<string, LastReportedGpsLocation>
-  >(() => new Map())
-  const [apiLatestGpsReports, setApiLatestGpsReports] = useState<
-    Map<string, { receivedAt: number; noFixReported: boolean | null }>
   >(() => new Map())
   const [apiVerifiedHistoryLocations, setApiVerifiedHistoryLocations] = useState<
     Map<string, VerifiedHistoryGpsLocation>
@@ -626,37 +653,18 @@ export default function DashboardLiveMap({
     ? liveTrailPointCountState.count
     : 0
   const previousSelectedMarkerKeyRef = useRef<string | null>(null)
-  const selectedLastReported = lastReportedLocations.find(({ device }) =>
-    String(device.id) === selectedMarkerKey || String(device.device_id) === selectedMarkerKey
-  )?.location ?? null
   const selectedVerifiedFix = normalizeVerifiedGpsFix(selectedDevice)
   const selectedHasFreshGps = Boolean(
     (selectedVerifiedFix && isFreshGpsTimestamp(selectedVerifiedFix.timestamp)) ||
     apiCurrentGpsDeviceIds.has(selectedMarkerKey)
   )
-  const selectedApiReport = apiLatestGpsReports.get(selectedMarkerKey)
-  const selectedDevicePacketAt = timestampMillis(
-    selectedDevice?.last_packet_received ?? selectedDevice?.last_seen
-  )
-  const selectedLatestPacketAt = selectedApiReport?.receivedAt != null &&
-    selectedDevicePacketAt != null
-    ? Math.max(selectedApiReport.receivedAt, selectedDevicePacketAt)
-    : selectedApiReport?.receivedAt ?? selectedDevicePacketAt
-  const selectedLastVerifiedAt = selectedLastReported?.verified
-    ? selectedLastReported.timestamp
-    : null
-  const selectedLatestReportHasNoFix = selectedApiReport?.receivedAt != null &&
-    (selectedDevicePacketAt == null ||
-      selectedApiReport.receivedAt >= selectedDevicePacketAt)
-    ? selectedApiReport.noFixReported ??
-      (selectedDevice?.gps_valid === false || selectedDevice?.gps_fix === false)
-    : selectedDevice?.gps_valid === false || selectedDevice?.gps_fix === false
-  const hasNewerNoFixPacket = Boolean(
-    selectedLatestPacketAt !== null &&
-    selectedLastVerifiedAt !== null &&
-    selectedLatestPacketAt > selectedLastVerifiedAt &&
-    selectedLatestReportHasNoFix
-  )
+  // Position shown for the selected device: its fresh fix, else its last known / reported point.
+  const selectedKnownLocation: { latitude: number; longitude: number; timestamp: number | null } | null =
+    selectedVerifiedFix && isFreshGpsTimestamp(selectedVerifiedFix.timestamp)
+      ? selectedVerifiedFix
+      : lastReportedLocations.find(({ device }) => String(device.id) === selectedMarkerKey)?.location ??
+        selectedVerifiedFix ??
+        null
 
   const rememberVerifiedGpsLocation = useCallback((
     deviceKey: string,
@@ -831,7 +839,7 @@ export default function DashboardLiveMap({
         : rawName
       const marker = L.marker([latitude, longitude], {
         icon: createDeviceIcon({
-          isOnline: markerDevice.online === true || markerDevice.is_online === true,
+          isOnline: isDeviceOnline(markerDevice),
           isSelected: false,
           isStale: isStaleGps(timestamp),
           heading: fix.heading ?? markerDevice.heading,
@@ -876,7 +884,7 @@ export default function DashboardLiveMap({
       : rawName
     entry.marker.setIcon(
       createDeviceIcon({
-        isOnline: entry.device.online === true || entry.device.is_online === true,
+        isOnline: isDeviceOnline(entry.device),
         isSelected: String(selectedDeviceId) === String(entry.device.id) ||
           String(selectedDeviceId) === String(entry.device.device_id),
         isStale: isStaleGps(entry.latestFixAt),
@@ -1004,10 +1012,7 @@ export default function DashboardLiveMap({
         const bounds = route.segments.flat().map(
           (point): [number, number] => [point.latitude, point.longitude]
         )
-        if (bounds.length === 1) mapInstanceRef.current?.setView(bounds[0], 15)
-        else if (bounds.length > 1) {
-          mapInstanceRef.current?.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 })
-        }
+        focusTrail(mapInstanceRef.current, bounds)
       } catch (error) {
         if (!isCancelled) {
           if (historyFetchTimes.get(selectedMarkerKey) === fetchStartedAt) {
@@ -1086,10 +1091,7 @@ export default function DashboardLiveMap({
             const bounds = route.segments.flat().map(
               (point): [number, number] => [point.latitude, point.longitude]
             )
-            if (bounds.length === 1) mapInstanceRef.current?.setView(bounds[0], 15)
-            else if (bounds.length > 1) {
-              mapInstanceRef.current?.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 })
-            }
+            focusTrail(mapInstanceRef.current, bounds)
           }
         }
 
@@ -1176,7 +1178,7 @@ export default function DashboardLiveMap({
       : firstLastReported
         ? [firstLastReported.latitude, firstLastReported.longitude]
         : [20.5937, 78.9629] // India centre as fallback
-    const initialZoom = firstLocated || firstLastReported ? 15 : 4
+    const initialZoom = firstLocated || firstLastReported ? DEVICE_FOCUS_ZOOM : 4
 
     const map = L.map(mapContainerRef.current, {
       center: initialCenter,
@@ -1274,12 +1276,7 @@ export default function DashboardLiveMap({
 
       const isSelected =
         String(selectedDeviceId) === key || String(selectedDeviceId) === String(device.device_id)
-      const isOnline =
-        (device as any).online === true ||
-        (device as any).is_online === true ||
-        (device as any).is_active === true ||
-        String(device.status || (device as any).connection_status || '').toLowerCase() === 'online' ||
-        String(device.status || '').toLowerCase() === 'active'
+      const isOnline = isDeviceOnline(device)
       const rawName = device.device_name || (device as any).wearer_name || `Watch #${device.id}`
       const deviceName = String(rawName).toLowerCase().includes('demo') ? `Watch #${device.id}` : rawName
       const heading = (device as any).heading ?? null
@@ -1402,7 +1399,7 @@ export default function DashboardLiveMap({
             String(selectedDeviceId) === key ||
             String(selectedDeviceId) === String(device.device_id)
           entry.marker.setIcon(createDeviceIcon({
-            isOnline: device.online === true || device.is_online === true,
+            isOnline: isDeviceOnline(device),
             isSelected,
             isStale: isStaleGps(entry.latestFixAt),
             heading: entry.device.heading,
@@ -1419,9 +1416,9 @@ export default function DashboardLiveMap({
     if (!hasInitialFittedRef.current && bounds.length > 0) {
       hasInitialFittedRef.current = true
       if (bounds.length === 1) {
-        map.setView(bounds[0], 15)
+        map.setView(bounds[0], DEVICE_FOCUS_ZOOM)
       } else {
-        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 })
+        map.fitBounds(bounds, { padding: [60, 60], maxZoom: DEVICE_FOCUS_ZOOM })
       }
     }
   }, [
@@ -1493,8 +1490,8 @@ export default function DashboardLiveMap({
       const positions = lastReportedLocations.map(({ location }) =>
         [location.latitude, location.longitude] as [number, number]
       )
-      if (positions.length === 1) mapInstanceRef.current?.setView(positions[0], 15)
-      else mapInstanceRef.current?.fitBounds(positions, { padding: [40, 40], maxZoom: 15 })
+      if (positions.length === 1) mapInstanceRef.current?.setView(positions[0], DEVICE_FOCUS_ZOOM)
+      else mapInstanceRef.current?.fitBounds(positions, { padding: [60, 60], maxZoom: DEVICE_FOCUS_ZOOM })
     }
   }, [lastReportedLocations, apiLastReportedLocations, mapForTracking])
 
@@ -1521,7 +1518,7 @@ export default function DashboardLiveMap({
           : null
     if (!position) return
 
-    mapInstanceRef.current.setView(position, 15)
+    mapInstanceRef.current.setView(position, DEVICE_FOCUS_ZOOM)
     lastCenteredSelectionRef.current = selectionKey
   }, [selectedDeviceId, selectedDevice, mapForTracking, lastReportedLocations])
 
@@ -1567,18 +1564,6 @@ export default function DashboardLiveMap({
 
             const markerKey = String(dev.id)
             const reportReceivedAt = snapshot.lastPacketReceivedAt
-            if (reportReceivedAt !== null) {
-              setApiLatestGpsReports((current) => {
-                const previous = current.get(markerKey)
-                if (previous && reportReceivedAt < previous.receivedAt) return current
-                const next = new Map(current)
-                next.set(markerKey, {
-                  receivedAt: reportReceivedAt,
-                  noFixReported: snapshot.noFixReported,
-                })
-                return next
-              })
-            }
             const latestFix = snapshot.latest
               ? normalizeVerifiedGpsFix(snapshot.latest)
               : null
@@ -1771,7 +1756,7 @@ export default function DashboardLiveMap({
         const deviceName = String(rawName).toLowerCase().includes('demo')
           ? `Watch #${entry.device.id}`
           : rawName
-        const isOnline = entry.device.online === true || entry.device.is_online === true
+        const isOnline = isDeviceOnline(entry.device)
         entry.marker.setIcon(
           createDeviceIcon({
             isOnline,
@@ -1811,6 +1796,17 @@ export default function DashboardLiveMap({
     }
   }, [locatedDevices, lastReportedLocations])
 
+  // ── Locate the selected device ────────────────────────────────────────────
+  const handleLocateSelected = useCallback(() => {
+    const map = mapInstanceRef.current
+    if (!map || !selectedKnownLocation) return
+    map.setView(
+      [selectedKnownLocation.latitude, selectedKnownLocation.longitude],
+      Math.max(map.getZoom(), 17),
+      { animate: true },
+    )
+  }, [selectedKnownLocation])
+
   // ── Fullscreen toggle ─────────────────────────────────────────────────────
   const toggleFullscreen = useCallback(() => {
     setIsFullscreen((f) => {
@@ -1824,90 +1820,9 @@ export default function DashboardLiveMap({
   return (
     <div
       ref={wrapperRef}
-      className={`dashboard-live-map-wrapper${isFullscreen ? ' is-fullscreen' : ''}`}
+      className={`dashboard-live-map-wrapper dlm-stage${sidePanel && !sidePanelCollapsed ? ' has-side-panel' : ''}${isFullscreen ? ' is-fullscreen' : ''}`}
     >
-      {/* ── Map card header ── */}
-      <div className="map-card-header">
-        <div className="map-title-group">
-          <div className="map-badge-icon">
-            <Radio size={16} />
-          </div>
-          <div>
-            <h3 className="map-heading">Live Telemetry Map</h3>
-            <p className="map-subheading">
-              Live position and movement trace
-              {' • '}
-              {verifiedMarkerCount} verified marker{verifiedMarkerCount !== 1 ? 's' : ''}
-              {selectedDevice && liveTrailPointCount > 0 && (
-                <> {' • '} {liveTrailPointCount} trace point{liveTrailPointCount !== 1 ? 's' : ''}</>
-              )}
-              {lastReportedMarkerCount > 0 && (
-                <>
-                  {' • '}
-                  {lastReportedMarkerCount} last-known marker{lastReportedMarkerCount !== 1 ? 's' : ''}
-                </>
-              )}
-            </p>
-          </div>
-        </div>
-
-        <div className="map-controls-group">
-          <select
-            className="map-layer-select"
-            value={selectedDevice ? String(selectedDevice.id) : ''}
-            onChange={(event) => {
-              const device = devices.find((candidate) =>
-                String(candidate.id) === event.target.value
-              )
-              if (device) onSelectDeviceRef.current?.(device)
-            }}
-            aria-label="Focus device on map"
-          >
-            <option value="">Focus a device</option>
-            {devices.map((device) => (
-              <option key={device.id} value={String(device.id)}>
-                {device.device_name || device.imei || device.device_id || `Watch #${device.id}`}
-              </option>
-            ))}
-          </select>
-
-          {/* Tile style selector */}
-          <select
-            className="map-layer-select"
-            value={mapStyle}
-            onChange={(e) => setMapStyle(e.target.value as typeof mapStyle)}
-            aria-label="Map style"
-          >
-            <option value="standard">Standard Street</option>
-            <option value="humanitarian">Humanitarian</option>
-            <option value="voyager">Voyager</option>
-          </select>
-
-          {/* Recenter */}
-          <button
-            type="button"
-            className="map-action-btn"
-            onClick={handleRecenter}
-            title="Recenter on all devices"
-            aria-label="Recenter map"
-          >
-            <Compass size={16} />
-          </button>
-
-          {/* Fullscreen */}
-          <button
-            type="button"
-            className="map-action-btn"
-            onClick={toggleFullscreen}
-            title={isFullscreen ? 'Exit Fullscreen' : 'View Fullscreen'}
-            aria-label="Toggle Fullscreen"
-          >
-            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-          </button>
-        </div>
-      </div>
-
-      {/* ── Map canvas ── */}
+      {/* ── Map canvas (fills the stage; everything else floats over it) ── */}
       <div className="map-canvas-container" ref={mapContainerRef}>
         {verifiedMarkerCount === 0 && lastReportedMarkerCount === 0 && !selectedHasFreshGps && (
           <div className="map-empty-overlay">
@@ -1929,16 +1844,159 @@ export default function DashboardLiveMap({
             </div>
           </div>
         )}
-        {lastReportedMarkerCount > 0 &&
-          !selectedHasFreshGps &&
-          (verifiedMarkerCount === 0 || selectedLastReported !== null) && (
-          <div className="last-reported-status" role="status">
-            {selectedLastReported?.verified
-              ? `GPS No Fix — Last verified fix: ${new Date(selectedLastReported.recordedAt).toLocaleString()}.${hasNewerNoFixPacket && selectedLatestPacketAt !== null ? ` Latest report received ${new Date(selectedLatestPacketAt).toLocaleString()} had no valid GPS fix, so it does not confirm a new location.` : ''} The map is preserving the last verified point, which may be outdated.`
-              : 'GPS No Fix — Showing Last Reported Location — Unverified. This reported position may be outdated.'}
+      </div>
+
+      {/* ── Top bar: KPI strip on the left, toolbar on the right; wraps instead of overlapping ── */}
+      <div className="dlm-top-bar">
+        {overlayTopLeft && <div className="dlm-top-left">{overlayTopLeft}</div>}
+        <div className="dlm-toolbar">
+          <label className="dlm-wearer">
+            <span>Wearer</span>
+            <select
+              value={selectedDevice ? String(selectedDevice.id) : ''}
+              onChange={(event) => {
+                const device = devices.find((candidate) =>
+                  String(candidate.id) === event.target.value
+                )
+                if (device) onSelectDeviceRef.current?.(device)
+              }}
+              aria-label="Focus device on map"
+            >
+              <option value="">All devices</option>
+              {devices.map((device) => (
+                <option key={device.id} value={String(device.id)}>
+                  {device.device_name || device.imei || device.device_id || `Watch #${device.id}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          {toolbarExtra}
+          <div className="dlm-icon-group">
+            <button
+              type="button"
+              className="dlm-icon-btn"
+              onClick={handleRecenter}
+              title="Recenter on all devices"
+              aria-label="Recenter map"
+            >
+              <LocateFixed size={17} />
+            </button>
+            <button
+              type="button"
+              className="dlm-icon-btn"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? 'Exit full screen' : 'View full screen'}
+              aria-label="Toggle full screen"
+            >
+              {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+            </button>
           </div>
+          {/* Device details card toggle (card opens at the bottom-left) */}
+          <button
+            type="button"
+            className={'dlm-pill-btn dlm-device-toggle' + (deviceCardCollapsed ? '' : ' is-active')}
+            onClick={() => setDeviceCardCollapsed(collapsed => !collapsed)}
+            aria-pressed={!deviceCardCollapsed}
+            title={deviceCardCollapsed ? 'Show device details' : 'Hide device details'}
+          >
+            <Smartphone size={14} />
+            Device
+          </button>
+          {/* Collapsed side panel shows as a tab in the same row, after the map buttons */}
+          {sidePanel && sidePanelCollapsed && sidePanel}
+        </div>
+      </div>
+
+      {/* ── Bottom-left: selected device card (or fleet telemetry summary) ── */}
+      {deviceCardCollapsed ? null : (
+      <div className="dlm-device-card" aria-label={selectedDevice ? 'Selected device' : 'Live telemetry'}>
+        <button
+          type="button"
+          className="dlm-card-close"
+          onClick={() => setDeviceCardCollapsed(true)}
+          title="Hide panel"
+          aria-label="Hide device panel"
+        >
+          <ChevronDown size={16} />
+        </button>
+        {selectedDevice ? (
+          <>
+            <div className="dlm-device-head">
+              <span className="dlm-device-icon"><Smartphone size={20} /></span>
+              <div className="dlm-device-id">
+                <strong>{selectedDevice.device_name || `Watch #${selectedDevice.id}`}</strong>
+                <span>Watch #{selectedDevice.imei || selectedDevice.device_id || selectedDevice.id}</span>
+              </div>
+              <span className={'dlm-status' + (isDeviceOnline(selectedDevice) ? ' is-online' : '')}>
+                {isDeviceOnline(selectedDevice) ? 'Online' : 'Offline'}
+              </span>
+            </div>
+            <div className="dlm-device-stats">
+              <div>
+                <span>{selectedHasFreshGps ? 'Live fix' : 'Last fix'}</span>
+                <strong>
+                  {selectedKnownLocation?.timestamp != null
+                    ? new Date(selectedKnownLocation.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                    : '—'}
+                </strong>
+              </div>
+              <div>
+                <span>Battery</span>
+                <strong className={selectedDevice.battery_pct != null && selectedDevice.battery_pct <= 20 ? 'is-low' : ''}>
+                  {selectedDevice.battery_pct != null ? `${selectedDevice.battery_pct}%` : '—'}
+                </strong>
+              </div>
+              <div>
+                <span>Trace</span>
+                <strong>{liveTrailPointCount} point{liveTrailPointCount !== 1 ? 's' : ''}</strong>
+              </div>
+            </div>
+            <div className="dlm-legend-keys">
+              <span><i className="dlm-key-line" />Trace</span>
+              <span><i className="dlm-key-dot" style={{ background: '#10b981' }} />Live fix</span>
+              <span><i className="dlm-key-dot" style={{ background: '#f59e0b' }} />Last known</span>
+            </div>
+            <div className="dlm-device-actions">
+              <Link
+                to={`/admin/location-history?device=${selectedDevice.id}`}
+                className="dlm-btn"
+              >
+                <Route size={16} />
+                Replay trace
+              </Link>
+              <button
+                type="button"
+                className="dlm-btn dlm-btn--primary"
+                onClick={handleLocateSelected}
+                disabled={!selectedKnownLocation}
+                title={selectedKnownLocation ? 'Centre the map on this device' : 'No location available for this device yet'}
+              >
+                <LocateFixed size={16} />
+                Locate now
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="dlm-legend-stats">
+              <strong>Live Telemetry</strong>
+              <span className="dlm-chip">{verifiedMarkerCount} verified</span>
+              {lastReportedMarkerCount > 0 && (
+                <span className="dlm-chip">{lastReportedMarkerCount} last-known</span>
+              )}
+            </div>
+            <div className="dlm-legend-keys">
+              <span><i className="dlm-key-line" />Trace</span>
+              <span><i className="dlm-key-dot" style={{ background: '#10b981' }} />Live fix</span>
+              <span><i className="dlm-key-dot" style={{ background: '#f59e0b' }} />Last known</span>
+            </div>
+          </>
         )}
       </div>
+      )}
+
+      {/* ── Right: docked side panel ── */}
+      {sidePanel && !sidePanelCollapsed && <div className="dlm-side">{sidePanel}</div>}
 
       {/* ── Inline styles ── */}
       <style>{`

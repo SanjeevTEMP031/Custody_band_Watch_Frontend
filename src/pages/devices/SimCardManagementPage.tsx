@@ -4,14 +4,12 @@ import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
+  InputAdornment,
   InputLabel,
   LinearProgress,
   MenuItem,
@@ -26,12 +24,16 @@ import {
   Typography,
 } from '@mui/material'
 import {
+  CreditCard,
   Download,
   Plus,
   Search,
   Lock,
   Unlock,
 } from 'lucide-react'
+import PageHeader from '../../components/common/PageHeader'
+import { statusClassName } from './deviceStatus'
+import './devices.css'
 
 export interface SimCardRecord {
   id: number
@@ -181,239 +183,230 @@ export default function SimCardManagementPage() {
   }
 
   return (
-    <Stack spacing={2} sx={{ bgcolor: '#fff', p: 2, minHeight: 'calc(100vh - 120px)', borderRadius: 2 }}>
-      {/* Device Section Tabs */}
-      <DeviceSectionNav />
-
-      {/* Page Heading & Notice */}
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
-        <Box>
-          <Typography variant="h5" sx={{ fontWeight: 700, color: '#071a2e' }}>
-            SIM Card Management
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            For distributors to manage IoT SIM cards bound to custody tracking bands.
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          <Button
-            variant="outlined"
-            startIcon={<Download size={16} />}
-            onClick={exportSims}
-            sx={{ borderRadius: 1 }}
-          >
-            Export Excel
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<Plus size={16} />}
-            onClick={() => setIsAddOpen(true)}
-            sx={{ bgcolor: '#0284c7', borderRadius: 1, '&:hover': { bgcolor: '#0369a1' } }}
-          >
-            Add SIM Card
-          </Button>
-        </Stack>
-      </Box>
+    <Box className="dv-page">
+      <PageHeader
+        eyebrow="Device management"
+        title="SIM Card Management"
+        subtitle="For distributors to manage IoT SIM cards bound to custody tracking bands."
+        icon={<CreditCard />}
+        actions={
+          <>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Download size={16} />}
+              onClick={exportSims}
+            >
+              Export Excel
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<Plus size={16} />}
+              onClick={() => setIsAddOpen(true)}
+            >
+              Add SIM Card
+            </Button>
+          </>
+        }
+      >
+        <Box className="dv-section-nav"><DeviceSectionNav /></Box>
+      </PageHeader>
 
       {notice && (
-        <Alert severity="success" onClose={() => setNotice('')} sx={{ borderRadius: 1.5 }}>
+        <Alert severity="success" onClose={() => setNotice('')}>
           {notice}
         </Alert>
       )}
 
       {/* KPI Cards */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2 }}>
-        <Card sx={{ bgcolor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 2, boxShadow: 'none' }}>
-          <CardContent sx={{ py: 1.5 }}>
-            <Typography variant="caption" sx={{ color: '#0369a1', fontWeight: 600 }}>TOTAL SIM CARDS</Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, color: '#071a2e', mt: 0.5 }}>{totalSims}</Typography>
-            <Typography variant="body2" sx={{ color: '#64748b', fontSize: 12 }}>Bound &amp; Stock SIMs</Typography>
-          </CardContent>
-        </Card>
-        <Card sx={{ bgcolor: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 2, boxShadow: 'none' }}>
-          <CardContent sx={{ py: 1.5 }}>
-            <Typography variant="caption" sx={{ color: '#047857', fontWeight: 600 }}>NORMAL / ACTIVE</Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, color: '#059669', mt: 0.5 }}>{activeSims}</Typography>
-            <Typography variant="body2" sx={{ color: '#64748b', fontSize: 12 }}>Live 4G LTE Telemetry</Typography>
-          </CardContent>
-        </Card>
-        <Card sx={{ bgcolor: '#fef2f2', border: '1px solid #fecaca', borderRadius: 2, boxShadow: 'none' }}>
-          <CardContent sx={{ py: 1.5 }}>
-            <Typography variant="caption" sx={{ color: '#b91c1c', fontWeight: 600 }}>EXPIRED / ATTENTION</Typography>
-            <Typography variant="h4" sx={{ fontWeight: 800, color: '#dc2626', mt: 0.5 }}>{expiredSims}</Typography>
-            <Typography variant="body2" sx={{ color: '#64748b', fontSize: 12 }}>Require Data Renewal</Typography>
-          </CardContent>
-        </Card>
+      <Box className="tg-kpi-grid">
+        <Box className="tg-kpi">
+          <span className="tg-kpi-label">Total SIM cards</span>
+          <span className="tg-kpi-value">{totalSims}</span>
+          <span className="dv-kpi-hint">Bound &amp; stock SIMs</span>
+        </Box>
+        <Box className="tg-kpi">
+          <span className="tg-kpi-label">Normal / active</span>
+          <span className="tg-kpi-value dv-kpi-value--success">{activeSims}</span>
+          <span className="dv-kpi-hint">Live 4G LTE telemetry</span>
+        </Box>
+        <Box className="tg-kpi">
+          <span className="tg-kpi-label">Expired / attention</span>
+          <span className={`tg-kpi-value${expiredSims > 0 ? ' dv-kpi-value--danger' : ''}`}>{expiredSims}</span>
+          <span className="dv-kpi-hint">Require data renewal</span>
+        </Box>
       </Box>
 
-      {/* Filter / Search Bar */}
-      <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
-        <TextField
-          size="small"
-          placeholder="Search by ICCID, Phone, or IMEI..."
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          sx={{ minWidth: 260 }}
-          slotProps={{
-            input: {
-              startAdornment: <Search size={16} style={{ marginRight: 8, color: '#64748b' }} />,
-            },
-          }}
-        />
+      <Box className="tg-card">
+        {/* Filter / Search Bar */}
+        <Box className="dv-toolbar">
+          <TextField
+            size="small"
+            placeholder="Search by ICCID, Phone, or IMEI..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            sx={{ width: { xs: '100%', sm: 300 } }}
+            slotProps={{
+              input: {
+                startAdornment: <InputAdornment position="start"><Search size={16} /></InputAdornment>,
+              },
+            }}
+          />
 
-        <FormControl size="small" sx={{ minWidth: 150 }}>
-          <InputLabel>Status</InputLabel>
-          <Select
-            value={statusFilter}
-            label="Status"
-            onChange={e => setStatusFilter(e.target.value)}
+          <FormControl size="small" sx={{ minWidth: 160 }}>
+            <InputLabel>Status</InputLabel>
+            <Select
+              value={statusFilter}
+              label="Status"
+              onChange={e => setStatusFilter(e.target.value)}
+            >
+              <MenuItem value="All">All Statuses</MenuItem>
+              <MenuItem value="Normal">Normal (Active)</MenuItem>
+              <MenuItem value="Not Activated">Not Activated</MenuItem>
+              <MenuItem value="Expired">Expired</MenuItem>
+              <MenuItem value="Suspended">Suspended</MenuItem>
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" sx={{ minWidth: 180 }}>
+            <InputLabel>Belongs Company</InputLabel>
+            <Select
+              value={companyFilter}
+              label="Belongs Company"
+              onChange={e => setCompanyFilter(e.target.value)}
+            >
+              {companies.map(c => (
+                <MenuItem key={c} value={c}>{c}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <Box className="dv-toolbar-spacer" />
+          <Button
+            color="inherit"
+            onClick={() => { setSearch(''); setStatusFilter('All'); setCompanyFilter('All') }}
+            sx={{ color: 'text.secondary' }}
           >
-            <MenuItem value="All">All Statuses</MenuItem>
-            <MenuItem value="Normal">Normal (Active)</MenuItem>
-            <MenuItem value="Not Activated">Not Activated</MenuItem>
-            <MenuItem value="Expired">Expired</MenuItem>
-            <MenuItem value="Suspended">Suspended</MenuItem>
-          </Select>
-        </FormControl>
+            Reset Filters
+          </Button>
+        </Box>
 
-        <FormControl size="small" sx={{ minWidth: 180 }}>
-          <InputLabel>Belongs Company</InputLabel>
-          <Select
-            value={companyFilter}
-            label="Belongs Company"
-            onChange={e => setCompanyFilter(e.target.value)}
-          >
-            {companies.map(c => (
-              <MenuItem key={c} value={c}>{c}</MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-
-        <Button
-          variant="outlined"
-          onClick={() => { setSearch(''); setStatusFilter('All'); setCompanyFilter('All') }}
-          sx={{ borderRadius: 1 }}
-        >
-          Reset Filters
-        </Button>
-      </Box>
-
-      {/* Main SIM Cards Table */}
-      <Card sx={{ border: '1px solid #e2e8f0', borderRadius: 2, boxShadow: 'none', overflowX: 'auto' }}>
-        <Table sx={{ minWidth: 1100 }}>
-          <TableHead sx={{ bgcolor: '#f8fafc' }}>
-            <TableRow>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>SIM ICCID</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>PHONE NUMBER</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>BOUND DEVICE / IMEI</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>CARRIER</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b', width: 170 }}>DATA USAGE (GB)</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>ACTIVATION</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>EXPIRATION</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>STATUS</TableCell>
-              <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b', textAlign: 'right' }}>OPERATIONS</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {filteredSims.map(sim => {
-              const usagePct = Math.min(100, Math.round((sim.used_data_gb / sim.plan_data_gb) * 100))
-              const isExpired = sim.status === 'Expired'
-
-              return (
-                <TableRow key={sim.id} hover>
-                  <TableCell sx={{ fontWeight: 600, fontSize: 13, fontFamily: 'monospace' }}>
-                    {sim.iccid}
-                  </TableCell>
-                  <TableCell sx={{ fontSize: 13, color: '#334155' }}>
-                    {sim.phone_number}
-                  </TableCell>
-                  <TableCell sx={{ fontSize: 13 }}>
-                    <div style={{ fontWeight: 600, color: '#0f172a' }}>{sim.device_name}</div>
-                    <div style={{ fontSize: 11, color: '#64748b', fontFamily: 'monospace' }}>{sim.imei || '—'}</div>
-                  </TableCell>
-                  <TableCell sx={{ fontSize: 13, color: '#334155' }}>
-                    {sim.carrier}
-                  </TableCell>
-                  <TableCell>
-                    <Box sx={{ width: '100%' }}>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, mb: 0.5 }}>
-                        <span>{sim.used_data_gb} GB</span>
-                        <span style={{ color: '#64748b' }}>{sim.plan_data_gb} GB</span>
-                      </Box>
-                      <LinearProgress
-                        variant="determinate"
-                        value={usagePct}
-                        sx={{
-                          height: 6,
-                          borderRadius: 3,
-                          bgcolor: '#e2e8f0',
-                          '& .MuiLinearProgress-bar': {
-                            bgcolor: usagePct > 90 ? '#ef4444' : usagePct > 70 ? '#f59e0b' : '#10b981',
-                          },
-                        }}
-                      />
-                    </Box>
-                  </TableCell>
-                  <TableCell sx={{ fontSize: 12, color: '#64748b' }}>{sim.activation_date}</TableCell>
-                  <TableCell sx={{ fontSize: 12, color: isExpired ? '#ef4444' : '#64748b', fontWeight: isExpired ? 700 : 400 }}>
-                    {sim.expiration_date}
-                  </TableCell>
-                  <TableCell>
-                    <Chip
-                      label={sim.status}
-                      size="small"
-                      color={sim.status === 'Normal' ? 'success' : sim.status === 'Expired' ? 'error' : 'default'}
-                      sx={{ fontWeight: 600, fontSize: 11 }}
-                    />
-                  </TableCell>
-                  <TableCell sx={{ textAlign: 'right' }}>
-                    <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => { setSelectedSim(sim); setIsRechargeOpen(true) }}
-                        sx={{ fontSize: 11, py: 0.2, px: 1, minWidth: 0 }}
-                      >
-                        Renew
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color={sim.locked ? 'warning' : 'primary'}
-                        onClick={() => toggleLock(sim.id)}
-                        sx={{ fontSize: 11, py: 0.2, px: 1, minWidth: 0 }}
-                        title={sim.locked ? 'Unlock Card' : 'Lock Card'}
-                      >
-                        {sim.locked ? <Lock size={12} /> : <Unlock size={12} />}
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="text"
-                        onClick={() => { setSelectedSim(sim); setIsApnOpen(true) }}
-                        sx={{ fontSize: 11, py: 0.2, px: 0.8, minWidth: 0, color: '#64748b' }}
-                      >
-                        APN
-                      </Button>
-                    </Stack>
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-
-            {filteredSims.length === 0 && (
+        {/* Main SIM Cards Table */}
+        <Box className="dv-table-scroll">
+          <Table sx={{ minWidth: 1100, '& .MuiTableBody-root .MuiTableRow-root': { height: 60 } }}>
+            <TableHead>
               <TableRow>
-                <TableCell colSpan={9} sx={{ textAlign: 'center', py: 4, color: '#64748b' }}>
-                  No SIM cards match the selected query.
-                </TableCell>
+                <TableCell>SIM ICCID</TableCell>
+                <TableCell>Phone number</TableCell>
+                <TableCell>Bound device / IMEI</TableCell>
+                <TableCell>Carrier</TableCell>
+                <TableCell sx={{ width: 170 }}>Data usage (GB)</TableCell>
+                <TableCell>Activation</TableCell>
+                <TableCell>Expiration</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell sx={{ textAlign: 'right' }}>Operations</TableCell>
               </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Card>
+            </TableHead>
+            <TableBody>
+              {filteredSims.map(sim => {
+                const usagePct = Math.min(100, Math.round((sim.used_data_gb / sim.plan_data_gb) * 100))
+                const isExpired = sim.status === 'Expired'
+
+                return (
+                  <TableRow key={sim.id} hover>
+                    <TableCell>
+                      <span className="dv-mono">{sim.iccid}</span>
+                    </TableCell>
+                    <TableCell sx={{ fontSize: 13, color: 'text.secondary' }}>
+                      {sim.phone_number}
+                    </TableCell>
+                    <TableCell sx={{ fontSize: 13 }}>
+                      <div className="dv-strong">{sim.device_name}</div>
+                      <div className="dv-mono" style={{ fontSize: 11.5, color: 'var(--tg-text-muted)' }}>{sim.imei || '—'}</div>
+                    </TableCell>
+                    <TableCell sx={{ fontSize: 13, color: 'text.secondary' }}>
+                      {sim.carrier}
+                    </TableCell>
+                    <TableCell>
+                      <Box sx={{ width: '100%' }}>
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, mb: 0.5, fontVariantNumeric: 'tabular-nums' }}>
+                          <span>{sim.used_data_gb} GB</span>
+                          <span style={{ color: 'var(--tg-text-muted)' }}>{sim.plan_data_gb} GB</span>
+                        </Box>
+                        <LinearProgress
+                          variant="determinate"
+                          value={usagePct}
+                          sx={{
+                            height: 6,
+                            borderRadius: 3,
+                            bgcolor: 'var(--tg-surface-sunken)',
+                            '& .MuiLinearProgress-bar': {
+                              borderRadius: 3,
+                              bgcolor: usagePct > 90 ? 'var(--tg-danger)' : usagePct > 70 ? 'var(--tg-warning)' : 'var(--tg-success)',
+                            },
+                          }}
+                        />
+                      </Box>
+                    </TableCell>
+                    <TableCell sx={{ fontSize: 12.5, color: 'text.secondary' }}>{sim.activation_date}</TableCell>
+                    <TableCell sx={{ fontSize: 12.5, color: isExpired ? 'error.main' : 'text.secondary', fontWeight: isExpired ? 600 : 400 }}>
+                      {sim.expiration_date}
+                    </TableCell>
+                    <TableCell>
+                      <span className={statusClassName(sim.status)}>{sim.status}</span>
+                    </TableCell>
+                    <TableCell sx={{ textAlign: 'right' }}>
+                      <Stack direction="row" spacing={0.75} sx={{ justifyContent: 'flex-end' }}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          onClick={() => { setSelectedSim(sim); setIsRechargeOpen(true) }}
+                          sx={{ minWidth: 0 }}
+                        >
+                          Renew
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color={sim.locked ? 'warning' : 'inherit'}
+                          onClick={() => toggleLock(sim.id)}
+                          sx={{ minWidth: 0, px: 1 }}
+                          title={sim.locked ? 'Unlock Card' : 'Lock Card'}
+                          aria-label={sim.locked ? 'Unlock Card' : 'Lock Card'}
+                        >
+                          {sim.locked ? <Lock size={14} /> : <Unlock size={14} />}
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="text"
+                          color="inherit"
+                          onClick={() => { setSelectedSim(sim); setIsApnOpen(true) }}
+                          sx={{ minWidth: 0, color: 'text.secondary' }}
+                        >
+                          APN
+                        </Button>
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+          {filteredSims.length === 0 && (
+            <Box className="tg-empty">
+              <span className="tg-empty-icon"><CreditCard size={22} /></span>
+              <span className="tg-empty-title">No SIM cards</span>
+              <span className="tg-empty-text">No SIM cards match the selected query.</span>
+            </Box>
+          )}
+        </Box>
+      </Box>
+
 
       {/* Add SIM Dialog */}
       <Dialog open={isAddOpen} onClose={() => setIsAddOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Add SIM Card to Inventory</DialogTitle>
+        <DialogTitle>Add SIM Card to Inventory</DialogTitle>
         <Box component="form" onSubmit={handleAddSim}>
           <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <TextField
@@ -465,7 +458,7 @@ export default function SimCardManagementPage() {
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setIsAddOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" sx={{ bgcolor: '#0284c7' }}>
+            <Button type="submit" variant="contained">
               Add SIM
             </Button>
           </DialogActions>
@@ -474,7 +467,7 @@ export default function SimCardManagementPage() {
 
       {/* Renew / Recharge Plan Dialog */}
       <Dialog open={isRechargeOpen} onClose={() => setIsRechargeOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Renew Data Package</DialogTitle>
+        <DialogTitle>Renew Data Package</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           <Typography variant="body2">
             Target ICCID: <strong>{selectedSim?.iccid}</strong>
@@ -494,7 +487,7 @@ export default function SimCardManagementPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setIsRechargeOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={handleRecharge} sx={{ bgcolor: '#0284c7' }}>
+          <Button variant="contained" onClick={handleRecharge}>
             Confirm Renewal
           </Button>
         </DialogActions>
@@ -502,7 +495,7 @@ export default function SimCardManagementPage() {
 
       {/* APN Details Dialog */}
       <Dialog open={isApnOpen} onClose={() => setIsApnOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>SIM Card &amp; APN Profile</DialogTitle>
+        <DialogTitle>SIM Card &amp; APN Profile</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <Typography variant="body2"><strong>ICCID:</strong> {selectedSim?.iccid}</Typography>
           <Typography variant="body2"><strong>MSISDN:</strong> {selectedSim?.phone_number}</Typography>
@@ -516,6 +509,6 @@ export default function SimCardManagementPage() {
           <Button onClick={() => setIsApnOpen(false)}>Close</Button>
         </DialogActions>
       </Dialog>
-    </Stack>
+    </Box>
   )
 }

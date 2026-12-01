@@ -579,18 +579,14 @@ export function mergeDevicesWithFirestore(
     for (const field of DEVICE_TELEMETRY_FIELDS) {
       const value = firestoreDevice[field]
       const currentValue = apiDevice[field]
-      const isConnectionState = field === 'status' ||
-        field === 'connection_status' ||
-        field === 'online' ||
-        field === 'is_online' ||
-        field === 'is_active' ||
-        field === 'last_seen'
+      // Connection state (status / online / last_seen …) follows the same rule as other
+      // telemetry: Firestore only wins when its record is newer or the API value is missing.
+      // Previously a stale Firestore "online" always overrode a fresh API "OFFLINE".
       if (
         value !== undefined &&
         value !== null &&
         value !== '' &&
         (
-          isConnectionState ||
           currentValue === undefined ||
           currentValue === null ||
           currentValue === '' ||

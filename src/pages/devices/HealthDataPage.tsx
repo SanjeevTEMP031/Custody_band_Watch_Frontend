@@ -1,6 +1,9 @@
 ﻿import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, InputAdornment, MenuItem, TextField, Typography } from '@mui/material'
+import { ChevronLeft, ChevronRight, Download, HeartPulse, RefreshCw, Search } from 'lucide-react'
+import PageHeader from '../../components/common/PageHeader'
+import './devices.css'
 import { useApiData } from '../../hooks/useApiData'
 import { useRealtimeDevices } from '../../hooks/useRealtimeDevices'
 import { mergeDevicesWithFirestore } from '../../lib/firebase'
@@ -37,7 +40,7 @@ export default function HealthDataPage({ geofenceView = false }: { geofenceView?
   const [detail, setDetail] = useState<Device | null>(null), [validation, setValidation] = useState('')
   const rows = (data ?? []).filter(d => (!params.get('device') || String(d.id) === params.get('device')) && (!filters.query || [d.imei, d.device_sim, d.device_name, d.serial_number].some(value => value?.toLowerCase().includes(filters.query))) && (filters.status === 'All' || (filters.status === 'Not Active' ? ['inactive', 'not_active'].includes((d?.status || 'offline').toLowerCase()) : (d?.status || 'offline').toLowerCase() === filters.status.toLowerCase())))
   const pages = Math.max(1, Math.ceil(rows.length / size)), current = Math.min(page, pages)
-  const field = { width: 190, '& .MuiOutlinedInput-root': { borderRadius: 0, bgcolor: '#fff', font: '14px Arial, sans-serif' } }
+  const field = { width: { xs: '100%', sm: 220 } }
   const lookup = () => {
     if (!start || !end || start > end) { setValidation('Choose a valid start and end time.'); return }
     setValidation(''); setFilters({ query: query.trim().toLowerCase(), status }); setPage(1)
@@ -59,25 +62,71 @@ export default function HealthDataPage({ geofenceView = false }: { geofenceView?
       ) ?? detail
     : null
   if (liveDetail) return <HealthDeviceDetail device={liveDetail} onBack={() => setDetail(null)} />
-  return <Stack spacing={2} sx={{ bgcolor: '#fff', p: 1.5 }}>
-    {!geofenceView && <Typography sx={{ color: '#00998c', fontWeight: 600 }}>Health Data</Typography>}
-    <Box component="form" onSubmit={event => { event.preventDefault(); lookup() }} sx={{ display: 'flex', flexWrap: 'wrap', gap: .5 }}>
-      <TextField size="small" placeholder="IMEI/SIM" value={query} onChange={e => setQuery(e.target.value)} sx={field} slotProps={{ htmlInput: { 'aria-label': 'IMEI or SIM' } }} />
-      <TextField select size="small" value={status} onChange={e => setStatus(e.target.value)} sx={field} slotProps={{ select: { inputProps: { 'aria-label': 'Device status' } } }}>{['All', 'Online', 'Offline', 'Not Active'].map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
-      <Button type="submit" variant="contained" sx={{ bgcolor: '#00998c', borderRadius: .3 }}>Lookup</Button>
-      <TextField select size="small" value={metric} onChange={e => setMetric(e.target.value)} sx={field} slotProps={{ select: { inputProps: { 'aria-label': 'Health measurement' } } }}>{metrics.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
-      <TextField type="datetime-local" size="small" value={start} onChange={e => setStart(e.target.value)} sx={{ ...field, width: 230 }} slotProps={{ htmlInput: { 'aria-label': 'Health start time' } }} />
-      <TextField type="datetime-local" size="small" value={end} onChange={e => setEnd(e.target.value)} sx={{ ...field, width: 230 }} slotProps={{ htmlInput: { 'aria-label': 'Health end time', min: start } }} />
+  const onlineCount = rows.filter(d => (d?.status || '').toLowerCase() === 'online').length
+  const reportingCount = rows.filter(d => d.heart_rate != null || d.blood_oxygen != null || d.temperature != null || d.step_counter != null).length
+  return <Box className="dv-page">
+    {!geofenceView && (
+      <PageHeader
+        eyebrow="Device management"
+        title="Health Data"
+        subtitle="Vital signs reported by each custody band — heart rate, blood pressure, temperature, SpO₂ and more."
+        icon={<HeartPulse />}
+        actions={
+          <>
+            <Button variant="outlined" color="inherit" startIcon={<RefreshCw size={16} />} onClick={reload}>Refresh</Button>
+            <Button onClick={() => void exportHealth()} variant="contained" startIcon={<Download size={16} />}>Export Health Data</Button>
+          </>
+        }
+      />
+    )}
+
+    <Box className="tg-kpi-grid">
+      <Box className="tg-kpi">
+        <span className="tg-kpi-label">Devices in view</span>
+        <span className="tg-kpi-value">{rows.length}</span>
+        <span className="dv-kpi-hint">Matching current filters</span>
+      </Box>
+      <Box className="tg-kpi">
+        <span className="tg-kpi-label">Online</span>
+        <span className="tg-kpi-value dv-kpi-value--success">{onlineCount}</span>
+        <span className="dv-kpi-hint">Currently connected</span>
+      </Box>
+      <Box className="tg-kpi">
+        <span className="tg-kpi-label">Reporting vitals</span>
+        <span className="tg-kpi-value">{reportingCount}</span>
+        <span className="dv-kpi-hint">With at least one health reading</span>
+      </Box>
     </Box>
-    <Box><Button onClick={() => void exportHealth()} variant="contained" sx={{ bgcolor: '#00998c', borderRadius: .3 }}>Export Health Data</Button></Box>
+
     {(error || validation) && <Alert severity="error">{validation || error}</Alert>}
-    {loading && <Typography role="status">Loading devices...</Typography>}
-    <DeviceTable devices={rows.slice((current - 1) * size, current * size)} health onHealth={setDetail} onAssign={() => {}} onUnassign={() => {}} />
-    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', border: '1px solid #e3e3e3', p: 1 }}>
-      <Button disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</Button><Typography>{current} / {pages}</Typography><Button disabled={current === pages} onClick={() => setPage(current + 1)}>Next</Button>
-      <Button onClick={reload}>Refresh</Button><Typography sx={{ fontSize: 13 }}>Sum {rows.length} Rows</Typography>
-      <TextField select size="small" value={size} onChange={e => { setSize(Number(e.target.value)); setPage(1) }}>{[20, 50, 100].map(value => <MenuItem key={value} value={value}>{value} Rows/Page</MenuItem>)}</TextField>
-      <TextField size="small" type="number" value={jump} onChange={e => setJump(e.target.value)} sx={{ width: 65 }} slotProps={{ htmlInput: { min: 1, max: pages, 'aria-label': 'Page number' } }} /><Button onClick={() => { const value = Number(jump); if (Number.isInteger(value) && value >= 1 && value <= pages) setPage(value) }}>OK</Button>
+
+    <Box className="tg-card">
+      <Box component="form" className="dv-toolbar" onSubmit={event => { event.preventDefault(); lookup() }}>
+        <TextField size="small" label="IMEI / SIM" placeholder="IMEI/SIM" value={query} onChange={e => setQuery(e.target.value)} sx={field} slotProps={{ htmlInput: { 'aria-label': 'IMEI or SIM' }, input: { startAdornment: <InputAdornment position="start"><Search size={16} /></InputAdornment> } }} />
+        <TextField select size="small" label="Status" value={status} onChange={e => setStatus(e.target.value)} sx={{ ...field, width: { xs: '100%', sm: 150 } }} slotProps={{ select: { inputProps: { 'aria-label': 'Device status' } } }}>{['All', 'Online', 'Offline', 'Not Active'].map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
+        <TextField select size="small" label="Measurement" value={metric} onChange={e => setMetric(e.target.value)} sx={{ ...field, width: { xs: '100%', sm: 170 } }} slotProps={{ select: { inputProps: { 'aria-label': 'Health measurement' } } }}>{metrics.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
+        <TextField type="datetime-local" size="small" label="From" value={start} onChange={e => setStart(e.target.value)} sx={{ ...field, width: { xs: '100%', sm: 220 } }} slotProps={{ inputLabel: { shrink: true }, htmlInput: { 'aria-label': 'Health start time' } }} />
+        <TextField type="datetime-local" size="small" label="To" value={end} onChange={e => setEnd(e.target.value)} sx={{ ...field, width: { xs: '100%', sm: 220 } }} slotProps={{ inputLabel: { shrink: true }, htmlInput: { 'aria-label': 'Health end time', min: start } }} />
+        <Button type="submit" variant="contained">Lookup</Button>
+        {geofenceView && <Button onClick={() => void exportHealth()} variant="outlined" startIcon={<Download size={16} />}>Export Health Data</Button>}
+      </Box>
+      {loading && <Typography role="status" variant="body2" sx={{ px: 2.5, py: 1.5, color: 'text.secondary' }}>Loading devices...</Typography>}
+      <DeviceTable devices={rows.slice((current - 1) * size, current * size)} health onHealth={setDetail} onAssign={() => {}} onUnassign={() => {}} />
+      <Box className="dv-footer">
+        <span className="dv-footer-count">Sum {rows.length} Rows</span>
+        <TextField select size="small" value={size} onChange={e => { setSize(Number(e.target.value)); setPage(1) }} slotProps={{ select: { inputProps: { 'aria-label': 'Rows per page' } } }}>{[20, 50, 100].map(value => <MenuItem key={value} value={value}>{value} Rows/Page</MenuItem>)}</TextField>
+        {geofenceView && <Button size="small" color="inherit" startIcon={<RefreshCw size={15} />} onClick={reload}>Refresh</Button>}
+        <Box className="dv-pager">
+          <Button size="small" color="inherit" startIcon={<ChevronLeft size={16} />} disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</Button>
+          <span className="dv-pager-label">{current} / {pages}</span>
+          <Button size="small" color="inherit" endIcon={<ChevronRight size={16} />} disabled={current === pages} onClick={() => setPage(current + 1)}>Next</Button>
+          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, ml: 1 }}>
+            <span>Go to</span>
+            <TextField size="small" type="number" value={jump} onChange={e => setJump(e.target.value)} sx={{ width: 72 }} slotProps={{ htmlInput: { min: 1, max: pages, 'aria-label': 'Page number' } }} />
+            <Button size="small" variant="outlined" color="inherit" onClick={() => { const value = Number(jump); if (Number.isInteger(value) && value >= 1 && value <= pages) setPage(value) }}>OK</Button>
+          </Box>
+        </Box>
+      </Box>
     </Box>
-  </Stack>
+  </Box>
 }

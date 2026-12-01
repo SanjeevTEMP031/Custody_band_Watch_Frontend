@@ -2,15 +2,6 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useDispatch } from 'react-redux'
 import {
-  Home,
-  Smartphone,
-  Radio,
-  MapPin,
-  Bell,
-  BarChart3,
-  Wrench,
-  FileText,
-  Settings,
   LogOut,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +9,7 @@ import {
 } from 'lucide-react'
 import { logout } from '../../store/authSlice'
 import { clearAccessToken, listAlerts } from '../../services/api'
+import { buildNavItems, isNavItemActive, NAV_GROUPS, type NavItem } from './navItems'
 import './sidebar.css'
 
 export interface SidebarProps {
@@ -26,15 +18,6 @@ export interface SidebarProps {
   mobileOpen: boolean
   onCloseMobile: () => void
   alertCount?: number
-}
-
-interface MenuItem {
-  id: string
-  label: string
-  to: string
-  icon: React.ComponentType<{ size?: number; className?: string }>
-  badge?: number
-  subPaths?: string[]
 }
 
 export default function Sidebar({
@@ -51,10 +34,8 @@ export default function Sidebar({
 
   // Fetch or update alerts count if not provided
   useEffect(() => {
-    if (typeof propAlertCount === 'number') {
-      setInternalAlertCount(propAlertCount)
-      return
-    }
+    // A count passed in by the parent is used directly (see effectiveAlertCount below).
+    if (typeof propAlertCount === 'number') return
     let isMounted = true
     listAlerts(0, 100)
       .then(alerts => {
@@ -68,72 +49,7 @@ export default function Sidebar({
 
   const effectiveAlertCount = typeof propAlertCount === 'number' ? propAlertCount : internalAlertCount
 
-  const menuItems: MenuItem[] = [
-    {
-      id: 'home',
-      label: 'Home',
-      to: '/admin/dashboard',
-      icon: Home,
-      subPaths: ['/admin/dashboard']
-    },
-    {
-      id: 'device-mgmt',
-      label: 'Device Management',
-      to: '/admin/device-management',
-      icon: Smartphone,
-      subPaths: ['/admin/device-management', '/admin/add-device', '/admin/bulk-sell', '/admin/health-data']
-    },
-    {
-      id: 'monitoring',
-      label: 'Monitoring Center',
-      to: '/admin/monitoring-center',
-      icon: Radio,
-      subPaths: ['/admin/monitoring-center', '/admin/live-people', '/admin/location-history', '/admin/journeys']
-    },
-    {
-      id: 'geofence',
-      label: 'Geofence',
-      to: '/admin/geofence',
-      icon: MapPin,
-      subPaths: ['/admin/geofence', '/admin/geofences']
-    },
-    {
-      id: 'alerts',
-      label: 'Alerts',
-      to: '/admin/alerts',
-      icon: Bell,
-      badge: effectiveAlertCount,
-      subPaths: ['/admin/alerts', '/admin/notifications']
-    },
-    {
-      id: 'statistics',
-      label: 'Statistics Center',
-      to: '/admin/device-statistics',
-      icon: BarChart3,
-      subPaths: ['/admin/device-statistics', '/admin/alarm-statistics', '/admin/user-statistics']
-    },
-    {
-      id: 'self-service',
-      label: 'Self-Service',
-      to: '/admin/self-help-integration',
-      icon: Wrench,
-      subPaths: ['/admin/self-help-integration', '/admin/redeem-voucher']
-    },
-    {
-      id: 'info-center',
-      label: 'Information Center',
-      to: '/admin/reports',
-      icon: FileText,
-      subPaths: ['/admin/reports', '/admin/users', '/admin/attendance']
-    },
-    {
-      id: 'settings',
-      label: 'Settings',
-      to: '/admin/settings',
-      icon: Settings,
-      subPaths: ['/admin/settings']
-    }
-  ]
+  const menuItems = buildNavItems(effectiveAlertCount)
 
   const handleLogout = () => {
     clearAccessToken()
@@ -141,11 +57,7 @@ export default function Sidebar({
     navigate('/admin/login', { replace: true })
   }
 
-  const isItemActive = (item: MenuItem) => {
-    if (location.pathname === item.to) return true
-    if (item.subPaths && item.subPaths.some(sp => location.pathname.startsWith(sp))) return true
-    return false
-  }
+  const isItemActive = (item: NavItem) => isNavItemActive(item, location.pathname)
 
   return (
     <>
@@ -185,12 +97,14 @@ export default function Sidebar({
 
         {/* Sidebar Navigation Items */}
         <nav className="sidebar-nav">
-          <div className="nav-group-title">
-            {!collapsed ? 'MAIN MENU' : '•••'}
+          {NAV_GROUPS.map(group => (
+          <div className="nav-group" key={group}>
+          <div className="nav-group-title" aria-hidden={collapsed}>
+            {collapsed ? <span className="nav-group-rule" /> : group}
           </div>
 
           <ul className="nav-menu-list">
-            {menuItems.map(item => {
+            {menuItems.filter(item => item.group === group).map(item => {
               const active = isItemActive(item)
               const IconComp = item.icon
               return (
@@ -221,6 +135,8 @@ export default function Sidebar({
               )
             })}
           </ul>
+          </div>
+          ))}
         </nav>
 
         {/* Sidebar Footer with Collapse Toggle & Logout */}
@@ -236,7 +152,7 @@ export default function Sidebar({
             {collapsed ? <ChevronRight size={18} /> : (
               <>
                 <ChevronLeft size={18} />
-                <span className="collapse-toggle-label">Collapse Menu</span>
+                <span className="collapse-toggle-label">Collapse sidebar</span>
               </>
             )}
           </button>
@@ -249,7 +165,7 @@ export default function Sidebar({
             title="Sign out from TrackGuard 360"
           >
             <LogOut size={18} className="logout-icon" />
-            {!collapsed && <span className="logout-label">Logout</span>}
+            {!collapsed && <span className="logout-label">Sign out</span>}
           </button>
         </div>
       </aside>

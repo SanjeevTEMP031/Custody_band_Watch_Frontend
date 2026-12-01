@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { MapContainer, TileLayer, Polyline, Marker, Popup, useMap } from "react-leaflet";
 import L, { type LatLngTuple } from "leaflet";
 import "leaflet/dist/leaflet.css";
+import "./locationHistory.css";
 
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
@@ -268,104 +269,47 @@ export default function RouteMap({
   }, [initialPoints]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: height, minHeight: 480, width: "100%", position: "relative" }}>
-      <form
-        onSubmit={handleSearch}
-        style={{
-          display: "flex",
-          gap: 10,
-          padding: "12px 16px",
-          flexWrap: "wrap",
-          alignItems: "center",
-          background: "#ffffff",
-          borderBottom: "1px solid #e2e8f0",
-          zIndex: 10,
-          boxShadow: "0 1px 4px rgba(0,0,0,0.05)",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 200 }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: "#16a34a" }}>From:</span>
+    <div className="rm-root" style={{ height: height }}>
+      <form onSubmit={handleSearch} className="rm-form">
+        <label className="rtm-field">
+          <span className="rtm-field-label"><span className="rm-endpoint-dot" style={{ background: "#0f9f6e" }} />From</span>
           <input
+            className="rtm-input"
             value={from}
             onChange={(e) => setFrom(e.target.value)}
             placeholder="From (point A)"
-            style={{
-              flex: 1,
-              padding: "8px 12px",
-              border: "1px solid #cbd5e1",
-              borderRadius: 6,
-              fontSize: 13,
-              outline: "none",
-            }}
           />
-        </div>
+        </label>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 200 }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: "#dc2626" }}>To:</span>
+        <label className="rtm-field">
+          <span className="rtm-field-label"><span className="rm-endpoint-dot" style={{ background: "#d92d20" }} />To</span>
           <input
+            className="rtm-input"
             value={to}
             onChange={(e) => setTo(e.target.value)}
             placeholder="To (point B)"
-            style={{
-              flex: 1,
-              padding: "8px 12px",
-              border: "1px solid #cbd5e1",
-              borderRadius: 6,
-              fontSize: 13,
-              outline: "none",
-            }}
           />
-        </div>
+        </label>
 
-        <button
-          type="submit"
-          disabled={loading}
-          style={{
-            padding: "8px 18px",
-            background: loading ? "#94a3b8" : "#4f1fd1",
-            color: "#ffffff",
-            border: "none",
-            borderRadius: 6,
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: loading ? "not-allowed" : "pointer",
-            boxShadow: "0 2px 6px rgba(79, 31, 209, 0.3)",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
+        <button type="submit" disabled={loading} className="rtm-btn rtm-btn--primary">
           {loading ? "Finding route…" : "Show route"}
         </button>
 
         {route && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              background: "#f3e8ff",
-              color: "#4f1fd1",
-              padding: "6px 14px",
-              borderRadius: 6,
-              fontWeight: 700,
-              fontSize: 13,
-              border: "1px solid #d8b4fe",
-            }}
-          >
-            <span>🛣️ {route.distanceKm.toFixed(1)} km</span>
-            <span>⏱️ {Math.round(route.durationMin)} min</span>
+          <div className="rtm-result" style={{ width: "auto" }}>
+            <span>Road distance: <strong>{route.distanceKm.toFixed(1)} km</strong></span>
+            <span>Driving time: <strong>{Math.round(route.durationMin)} min</strong></span>
           </div>
         )}
 
         {error && (
-          <span style={{ color: "#dc2626", fontSize: 13, fontWeight: 600 }}>
+          <span className="rtm-error" role="alert" style={{ width: "auto" }}>
             {error}
           </span>
         )}
       </form>
 
-      <div style={{ flex: 1, width: "100%", position: "relative", minHeight: 400 }}>
+      <div className="rm-map">
         <MapContainer
           center={[17.385, 78.4867]}
           zoom={12}
@@ -378,20 +322,34 @@ export default function RouteMap({
 
           {route && points && (
             <>
+              {/* White casing under the road estimate so it reads clearly over tiles */}
+              <Polyline
+                positions={route.path}
+                interactive={false}
+                pathOptions={{
+                  color: "#ffffff",
+                  weight: 11,
+                  opacity: 0.9,
+                  lineCap: "round",
+                  lineJoin: "round",
+                }}
+              />
               {/* Dotted purple path: tiny dash + round caps + thick weight = row of dots */}
               <Polyline
                 positions={route.path}
                 pathOptions={{
-                  color: "#4f1fd1",
-                  weight: 9,
-                  dashArray: "1 14",
+                  color: "#7c3aed",
+                  weight: 7,
+                  opacity: 0.95,
+                  dashArray: "1 12",
                   lineCap: "round",
+                  lineJoin: "round",
                 }}
               />
               <Marker position={[points.a.lat, points.a.lng]}>
                 <Popup>
                   <div style={{ padding: 4 }}>
-                    <strong style={{ color: "#16a34a" }}>Start (Point A)</strong>
+                    <strong style={{ color: "#0f9f6e" }}>Start (Point A)</strong>
                     <div>{from}</div>
                     <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>
                       [{points.a.lat.toFixed(5)}, {points.a.lng.toFixed(5)}]
@@ -402,7 +360,7 @@ export default function RouteMap({
               <Marker position={[points.b.lat, points.b.lng]}>
                 <Popup>
                   <div style={{ padding: 4 }}>
-                    <strong style={{ color: "#dc2626" }}>Destination (Point B)</strong>
+                    <strong style={{ color: "#d92d20" }}>Destination (Point B)</strong>
                     <div>{to}</div>
                     <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>
                       [{points.b.lat.toFixed(5)}, {points.b.lng.toFixed(5)}]

@@ -3,6 +3,7 @@ import { Box, IconButton } from '@mui/material'
 import { FullscreenOutlined, Navigation } from '@mui/icons-material'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import './monitoring.css'
 import type { Device } from '../../services/api'
 import {
   isFreshGpsTimestamp,
@@ -28,10 +29,12 @@ const mapStyles: Record<OpenStreetMapStyle, { url: string; attribution: string }
   },
 }
 
-export default function OpenStreetMapView({ devices, selectedId, showNames, aggregate, mapStyle, movementSegments, gpsRouteStatus }: {
+export default function OpenStreetMapView({ devices, selectedId, showNames, aggregate, mapStyle, movementSegments, gpsRouteStatus, focusRequest = 0 }: {
   devices: Device[]; selectedId: number | string | null; showNames: boolean; aggregate: boolean; mapStyle: OpenStreetMapStyle
   movementSegments: Array<Array<{ lat: number; lng: number }>>
   gpsRouteStatus: SelectedGpsRouteStatus | null
+  /** Increment to pan/zoom the map onto the selected device. */
+  focusRequest?: number
 }) {
   const root = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLDivElement>(null)
@@ -40,6 +43,7 @@ export default function OpenStreetMapView({ devices, selectedId, showNames, aggr
   const routeLayers = useRef<L.LayerGroup | null>(null)
   const tileLayer = useRef<L.TileLayer | null>(null)
   const lastCenteredSelectionRef = useRef<string | null>(null)
+  const previousFocusRequest = useRef(focusRequest)
 
   const located = useMemo(
     () => devices.filter(device => {
@@ -152,7 +156,7 @@ export default function OpenStreetMapView({ devices, selectedId, showNames, aggr
         radius: isSelected ? 10 : 7,
         color: '#fff',
         weight: 2,
-        fillColor: isFresh ? (isSelected ? '#2196ff' : '#00998c') : '#64748b',
+        fillColor: isFresh ? (isSelected ? '#0b7fc7' : '#0f9f6e') : '#64748b',
         fillOpacity: 1
       })
       const name = document.createElement('span')
@@ -237,11 +241,25 @@ export default function OpenStreetMapView({ devices, selectedId, showNames, aggr
     lastCenteredSelectionRef.current = selectionKey
   }, [selectedId, aggregate, hasCoords, centerFix, centerLastReported, located, lastReported, movementSegments])
 
+  // "Focus device": centre on the selected device's current (or last reported) position.
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || focusRequest === previousFocusRequest.current) return
+    previousFocusRequest.current = focusRequest
+    const position = selectedFix
+      ? [selectedFix.latitude, selectedFix.longitude] as L.LatLngTuple
+      : selectedLastReported
+        ? [selectedLastReported.latitude, selectedLastReported.longitude] as L.LatLngTuple
+        : null
+    if (!position) return
+    instance.setView(position, Math.max(instance.getZoom(), 16), { animate: true })
+  }, [focusRequest, selectedFix, selectedLastReported])
+
   return <Box ref={root} sx={{ position: 'relative', width: '100%', height: '100%', minHeight: 520, zIndex: 0, '&:fullscreen': { height: '100vh', width: '100vw' } }}>
     <Box ref={canvas} aria-label="Device location map" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
 
     {selectedFix && isFreshGpsTimestamp(selectedFix.timestamp) && (
-      <Box sx={{ position: 'absolute', top: 20, left: 20, zIndex: 1000, bgcolor: 'rgba(37, 99, 235, 0.92)', color: '#ffffff', px: 2, py: 1, borderRadius: 1.5, fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 1, boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+      <Box className="mc-overlay mc-overlay--live" sx={{ top: 14, left: 14 }}>
         <Navigation sx={{ fontSize: 16 }} />
         Live tracking
       </Box>
@@ -250,7 +268,7 @@ export default function OpenStreetMapView({ devices, selectedId, showNames, aggr
       gpsRouteStatus === 'history-sync' ||
       gpsRouteStatus === 'unavailable-history-sync' ||
       gpsRouteStatus === 'configuration-error') && (
-      <Box role="status" sx={{ position: 'absolute', left: 20, bottom: 20, zIndex: 1000, bgcolor: 'rgba(239, 246, 255, 0.96)', color: '#1e3a8a', px: 1.5, py: 1, borderRadius: 1, fontSize: 12, border: '1px solid #bfdbfe', maxWidth: 420 }}>
+      <Box role="status" className="mc-overlay mc-overlay--info" sx={{ left: 14, bottom: 14, right: { xs: 14, sm: 'auto' } }}>
         {gpsRouteStatus === 'configuration-error' && (
           <div>GPS API configuration error: requests must return application/json. Check VITE_API_BASE_URL and the hosting proxy; an HTTPS page also requires an HTTPS backend or proxy.</div>
         )}
@@ -269,15 +287,15 @@ export default function OpenStreetMapView({ devices, selectedId, showNames, aggr
       </Box>
     )}
     {located.length === 0 && lastReported.length === 0 && (
-      <Box sx={{ position: 'absolute', top: 20, left: 20, zIndex: 1000, bgcolor: 'rgba(15, 23, 42, 0.85)', color: '#f8fafc', px: 2, py: 1, borderRadius: 1, fontSize: 13, border: '1px solid rgba(255,255,255,0.2)', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+      <Box className="mc-overlay mc-overlay--dark" sx={{ top: 14, left: 14 }}>
         No GPS Location Available
       </Box>
     )}
     {(selectedLastReported || (located.length === 0 && lastReported.length > 0)) && (
-      <Box role="status" sx={{ position: 'absolute', top: 20, left: 20, zIndex: 1000, bgcolor: 'rgba(255, 251, 235, 0.96)', color: '#92400e', px: 2, py: 1, borderRadius: 1, fontSize: 13, border: '1px solid #fcd34d', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+      <Box role="status" className="mc-overlay mc-overlay--warning" sx={{ top: 14, left: 14, right: { xs: 60, sm: 'auto' } }}>
         GPS No Fix — Showing Last Reported Location — Unverified
       </Box>
     )}
-    <IconButton aria-label="Expand map to full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); else void root.current?.requestFullscreen().catch(() => {}) }} sx={{ position: 'absolute', right: 10, top: 85, zIndex: 1000, bgcolor: '#fff', border: '1px solid #bbb', borderRadius: .5, '&:hover': { bgcolor: '#f4f4f4' } }}><FullscreenOutlined /></IconButton>
+    <IconButton className="mc-fullscreen" aria-label="Expand map to full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); else void root.current?.requestFullscreen().catch(() => {}) }}><FullscreenOutlined fontSize="small" /></IconButton>
   </Box>
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Box, ButtonGroup, IconButton, Tooltip, Typography } from '@mui/material'
+import { Box, IconButton, Tooltip, Typography } from '@mui/material'
 import {
   Maximize2,
   Minimize2,
@@ -19,6 +19,7 @@ import {
   type GpsTrailPoint,
 } from '../../services/gpsTrail'
 import { getRoute, getMultiPointRoute, geocode, type Coords, type RouteData } from './RouteMap'
+import './locationHistory.css'
 
 import markerIcon from 'leaflet/dist/images/marker-icon.png'
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png'
@@ -116,70 +117,47 @@ interface RouteTrackingMapProps {
   autoFitOnUpdate?: boolean
 }
 
+/** Semantic map palette (matches the geofence console). */
+const MAP_COLORS = {
+  travelled: '#2563eb',
+  approved: '#0f9f6e',
+  option: '#64748b',
+  live: '#0b7fc7',
+  stale: '#8492a6',
+  roadEstimate: '#7c3aed',
+} as const
+
 function createStartIcon(): L.DivIcon {
   return L.divIcon({
     className: 'trip-start-marker',
-    html: `
-      <div style="
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        background: #16a34a;
-        color: #ffffff;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        font-size: 11px;
-        font-weight: 700;
-        padding: 4px 9px 4px 7px;
-        border-radius: 14px;
-        box-shadow: 0 4px 12px rgba(22, 163, 74, 0.45), 0 1px 3px rgba(0,0,0,0.2);
-        border: 2px solid #ffffff;
-        cursor: pointer;
-        transform: translate(-50%, -100%);
-      ">
-        <span style="
-          width: 8px;
-          height: 8px;
-          border-radius: 50%;
-          background: #ffffff;
-          box-shadow: 0 0 4px rgba(0,0,0,0.3);
-        "></span>
-        START
-      </div>
-    `,
+    html: '<div class="rtm-pin rtm-pin--start">Start</div>',
     iconSize: [0, 0],
     iconAnchor: [0, 0],
   })
 }
 
 function createEndIcon(distanceKm?: number): L.DivIcon {
-  const distLabel = distanceKm != null ? ` (${distanceKm.toFixed(1)} km)` : ''
+  const distLabel = distanceKm != null ? ` · ${distanceKm.toFixed(1)} km` : ''
   return L.divIcon({
     className: 'trip-end-marker',
+    html: `<div class="rtm-pin rtm-pin--end">End${distLabel}</div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  })
+}
+
+function createCurrentLocationIcon(heading?: number | null, color: string = MAP_COLORS.live): L.DivIcon {
+  const rot = heading != null && Number.isFinite(heading) ? heading : 0
+  const stale = color === MAP_COLORS.stale
+  return L.divIcon({
+    className: 'trip-current-marker',
     html: `
-      <div style="
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        background: #dc2626;
-        color: #ffffff;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        font-size: 11px;
-        font-weight: 700;
-        padding: 4px 9px 4px 7px;
-        border-radius: 14px;
-        box-shadow: 0 4px 12px rgba(220, 38, 38, 0.45), 0 1px 3px rgba(0,0,0,0.2);
-        border: 2px solid #ffffff;
-        cursor: pointer;
-        transform: translate(-50%, -100%);
-      ">
-        <span style="
-          width: 8px;
-          height: 8px;
-          border-radius: 50%;
-          background: #ffffff;
-          box-shadow: 0 0 4px rgba(0,0,0,0.3);
-        "></span>
-        END${distLabel}
+      <div class="rtm-live${stale ? ' rtm-live--stale' : ''}" style="color: ${color};">
+        <div class="rtm-live-halo"></div>
+        <div class="rtm-live-ping"></div>
+        <div class="rtm-live-dot">
+          <div class="rtm-live-arrow" style="transform: rotate(${rot}deg);"></div>
+        </div>
       </div>
     `,
     iconSize: [0, 0],
@@ -187,47 +165,16 @@ function createEndIcon(distanceKm?: number): L.DivIcon {
   })
 }
 
-function createCurrentLocationIcon(heading?: number | null, color = '#1d4ed8'): L.DivIcon {
-  const rot = heading != null && Number.isFinite(heading) ? heading : 0
-  return L.divIcon({
-    className: 'trip-current-marker',
-    html: `
-      <div style="
-        position: relative;
-        width: 32px;
-        height: 32px;
-        transform: translate(-50%, -50%);
-        cursor: pointer;
-      ">
-        <div style="
-          position: absolute;
-          inset: 0;
-          background: ${color};
-          opacity: 0.35;
-          border-radius: 50%;
-          animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
-        "></div>
-        <div style="
-          position: absolute;
-          inset: 4px;
-          background: ${color};
-          border: 2.5px solid #ffffff;
-          border-radius: 50%;
-          box-shadow: 0 3px 10px ${color}80;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: #ffffff;
-        ">
-          <div style="transform: rotate(${rot}deg); font-size: 11px; font-weight: bold; line-height: 1;">
-            ▲
-          </div>
-        </div>
-      </div>
-    `,
-    iconSize: [0, 0],
-    iconAnchor: [0, 0],
-  })
+/** White casing under a route line so it reads clearly over any tile style. */
+function addRouteCasing(group: L.LayerGroup, coordinates: L.LatLngExpression[], weight: number): void {
+  L.polyline(coordinates, {
+    color: '#ffffff',
+    weight: weight + 4,
+    opacity: 0.9,
+    lineCap: 'round',
+    lineJoin: 'round',
+    interactive: false,
+  }).addTo(group)
 }
 
 export default function RouteTrackingMap({
@@ -337,19 +284,19 @@ export default function RouteTrackingMap({
     const playbackMarkers = L.layerGroup().addTo(map)
     const tripRoutes = L.layerGroup().addTo(map)
 
-    // Halo polyline for high contrast
+    // White casing under the GPS line for contrast over tiles
     const halo = L.polyline([], {
-      color: '#1e40af',
-      weight: 10,
-      opacity: 0.45,
+      color: '#ffffff',
+      weight: 9,
+      opacity: 0.9,
       lineCap: 'round',
       lineJoin: 'round',
     }).addTo(map)
 
     // Main vibrant blue polyline
     const mainLine = L.polyline([], {
-      color: '#2563eb',
-      weight: 6,
+      color: MAP_COLORS.travelled,
+      weight: 5,
       opacity: 0.95,
       lineCap: 'round',
       lineJoin: 'round',
@@ -357,9 +304,10 @@ export default function RouteTrackingMap({
 
     // Dotted purple OSRM road path: tiny dash + round caps + thick weight = row of dots
     const osrmLine = L.polyline([], {
-      color: '#4f1fd1',
-      weight: 9,
-      dashArray: '1 14',
+      color: MAP_COLORS.roadEstimate,
+      weight: 7,
+      opacity: 0.9,
+      dashArray: '1 12',
       lineCap: 'round',
     }).addTo(map)
 
@@ -544,10 +492,11 @@ export default function RouteTrackingMap({
             (point): L.LatLngTuple => [point.latitude, point.longitude]
           )
           if (routeCoordinates.length > 1) {
+            addRouteCasing(tripRoutes, routeCoordinates, 4)
             L.polyline(routeCoordinates, {
               color: route.color,
-              weight: 5,
-              opacity: 0.9,
+              weight: 4,
+              opacity: 0.95,
               lineCap: 'round',
               lineJoin: 'round',
             }).addTo(tripRoutes)
@@ -555,7 +504,7 @@ export default function RouteTrackingMap({
         })
         routePoints.forEach((point, index) => {
           const dot = L.circleMarker([point.latitude, point.longitude], {
-            radius: routePoints.length === 1 ? 7 : 3.5,
+            radius: routePoints.length === 1 ? 7 : 3,
             color: '#ffffff',
             weight: 1.5,
             fillColor: route.color,
@@ -579,11 +528,12 @@ export default function RouteTrackingMap({
         isValidGpsCoord(latitude, longitude)
       )
       if (coordinates.length < 2) return
+      addRouteCasing(tripRoutes, coordinates, route.selected ? 6 : 4)
       L.polyline(coordinates, {
-        color: route.selected ? '#2563eb' : '#94a3b8',
-        weight: route.selected ? 6 : 3,
-        opacity: route.selected ? 0.95 : 0.65,
-        dashArray: route.selected ? undefined : '7 7',
+        color: route.selected ? MAP_COLORS.approved : MAP_COLORS.option,
+        weight: route.selected ? 6 : 4,
+        opacity: route.selected ? 0.96 : 0.7,
+        dashArray: route.selected ? undefined : '2 9',
         lineCap: 'round',
         lineJoin: 'round',
       }).bindTooltip(route.label).addTo(tripRoutes)
@@ -600,9 +550,10 @@ export default function RouteTrackingMap({
         (point): L.LatLngTuple => [point.latitude, point.longitude]
       )
       if (coordinates.length < 2) return
+      addRouteCasing(tripRoutes, coordinates, 4)
       L.polyline(coordinates, {
-        color: '#16a34a',
-        weight: 5,
+        color: MAP_COLORS.travelled,
+        weight: 4,
         opacity: 0.95,
         lineCap: 'round',
         lineJoin: 'round',
@@ -663,14 +614,14 @@ export default function RouteTrackingMap({
 
       const popupContent = `
         <div style="font-family: inherit; font-size: 13px; line-height: 1.4; padding: 2px;">
-          <div style="font-weight: 700; color: #16a34a; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
-            <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#16a34a;"></span>
+          <div style="font-weight: 600; color: #0f9f6e; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
+            <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#0f9f6e;"></span>
             Journey Start Location
           </div>
           <div><strong>Coordinates:</strong> ${startCoord.latitude.toFixed(5)}, ${startCoord.longitude.toFixed(5)}</div>
           <div><strong>Start Time:</strong> ${startCoord.timestamp ? new Date(startCoord.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'N/A'}</div>
           ${trip?.wearer_name ? `<div><strong>Wearer:</strong> ${trip.wearer_name}</div>` : ''}
-          ${osrmRoute ? `<div style="color: #4f1fd1; font-weight: 600; margin-top: 4px;">OSRM road estimate (not recorded travel): ${osrmRoute.distanceKm.toFixed(1)} km · ${Math.round(osrmRoute.durationMin)} min</div>` : ''}
+          ${osrmRoute ? `<div style="color: #6d28d9; font-weight: 500; margin-top: 4px;">OSRM road estimate (not recorded travel): ${osrmRoute.distanceKm.toFixed(1)} km · ${Math.round(osrmRoute.durationMin)} min</div>` : ''}
         </div>
       `
       startMarker.bindPopup(popupContent)
@@ -686,14 +637,14 @@ export default function RouteTrackingMap({
 
       const popupContent = `
         <div style="font-family: inherit; font-size: 13px; line-height: 1.4; padding: 2px;">
-          <div style="font-weight: 700; color: #dc2626; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
-            <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#dc2626;"></span>
+          <div style="font-weight: 600; color: #d92d20; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
+            <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#d92d20;"></span>
             Journey Completed (End Location)
           </div>
           <div><strong>Coordinates:</strong> ${endCoord.latitude.toFixed(5)}, ${endCoord.longitude.toFixed(5)}</div>
           <div><strong>End Time:</strong> ${endCoord.timestamp ? new Date(endCoord.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'N/A'}</div>
           <div><strong>Total Travelled:</strong> ${trip?.total_distance_km?.toFixed(2) ?? '—'} km</div>
-          ${osrmRoute ? `<div style="color: #4f1fd1; font-weight: 600; margin-top: 4px;">OSRM road estimate (not recorded travel): ${osrmRoute.distanceKm.toFixed(1)} km · ${Math.round(osrmRoute.durationMin)} min</div>` : ''}
+          ${osrmRoute ? `<div style="color: #6d28d9; font-weight: 500; margin-top: 4px;">OSRM road estimate (not recorded travel): ${osrmRoute.distanceKm.toFixed(1)} km · ${Math.round(osrmRoute.durationMin)} min</div>` : ''}
         </div>
       `
       endMarker.bindPopup(popupContent)
@@ -707,7 +658,7 @@ export default function RouteTrackingMap({
       const currentMarker = L.marker([liveCoord.latitude, liveCoord.longitude], {
         icon: createCurrentLocationIcon(
           liveCoord.heading,
-          liveIsCurrent ? '#dc2626' : '#64748b'
+          liveIsCurrent ? MAP_COLORS.live : MAP_COLORS.stale
         ),
         zIndexOffset: 1100,
       })
@@ -715,8 +666,8 @@ export default function RouteTrackingMap({
       const liveLabel = liveIsCurrent ? 'Current Live Location' : 'Last-known GPS location (stale)'
       const popupContent = `
         <div style="font-family: inherit; font-size: 13px; line-height: 1.4; padding: 2px;">
-          <div style="font-weight: 700; color: ${liveIsCurrent ? '#dc2626' : '#64748b'}; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
-            <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${liveIsCurrent ? '#dc2626' : '#64748b'};"></span>
+          <div style="font-weight: 700; color: ${liveIsCurrent ? MAP_COLORS.live : MAP_COLORS.stale}; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
+            <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${liveIsCurrent ? MAP_COLORS.live : MAP_COLORS.stale};"></span>
             ${liveLabel}
           </div>
           <div><strong>Coordinates:</strong> ${liveCoord.latitude.toFixed(5)}, ${liveCoord.longitude.toFixed(5)}</div>
@@ -724,7 +675,7 @@ export default function RouteTrackingMap({
           ${liveCoord.speed_kmh != null ? `<div><strong>Speed:</strong> ${liveCoord.speed_kmh} km/h</div>` : ''}
           ${liveCoord.heading != null ? `<div><strong>Direction:</strong> ${liveCoord.heading}°</div>` : ''}
           <div><strong>Last Updated:</strong> ${liveCoord.timestamp ? new Date(liveCoord.timestamp).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Live'}</div>
-          ${osrmRoute ? `<div style="color: #4f1fd1; font-weight: 600; margin-top: 4px;">Route from Start: ${osrmRoute.distanceKm.toFixed(1)} km · ${Math.round(osrmRoute.durationMin)} min</div>` : ''}
+          ${osrmRoute ? `<div style="color: #6d28d9; font-weight: 500; margin-top: 4px;">Route from Start: ${osrmRoute.distanceKm.toFixed(1)} km · ${Math.round(osrmRoute.durationMin)} min</div>` : ''}
         </div>
       `
       currentMarker.bindPopup(popupContent)
@@ -892,139 +843,35 @@ export default function RouteTrackingMap({
   return (
     <Box
       ref={rootRef}
-      sx={{
-        position: 'relative',
-        width: '100%',
-        height: height,
-        borderRadius: 2.5,
-        overflow: 'hidden',
-        border: '1px solid #cbd5e1',
-        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.06)',
-        bgcolor: '#f1f5f9',
-        '&:fullscreen': {
-          borderRadius: 0,
-          border: 'none',
-          height: '100vh',
-          width: '100vw',
-        },
-      }}
+      className="rtm-root"
+      sx={{ height: height }}
     >
       {/* Map Canvas */}
-      <Box
-        ref={mapContainerRef}
-        sx={{
-          width: '100%',
-          height: '100%',
-          position: 'absolute',
-          inset: 0,
-        }}
-      />
+      <Box ref={mapContainerRef} className="rtm-canvas" />
 
       {/* Empty State Overlay */}
       {validRoute.length === 0 && !hasMultiTripPoints && !liveCoord && !searchRoute && (
-        <Box
-          sx={{
-            position: 'absolute',
-            top: 20,
-            left: 20,
-            zIndex: 1000,
-            bgcolor: 'rgba(15, 23, 42, 0.88)',
-            color: '#f8fafc',
-            px: 2,
-            py: 1.25,
-            borderRadius: 1.5,
-            fontSize: 13,
-            fontWeight: 500,
-            backdropFilter: 'blur(4px)',
-            border: '1px solid rgba(255, 255, 255, 0.15)',
-            boxShadow: '0 4px 14px rgba(0,0,0,0.2)',
-          }}
-        >
-          No GPS Route Available for this Device / Trip. You can use "Plan / Search Route" to calculate paths.
+        <Box className="rtm-float rtm-empty">
+          <strong>No GPS route available for this device / trip.</strong>
+          You can use &quot;Plan route&quot; to calculate paths.
         </Box>
       )}
 
       {/* Top Left Navigation Quick Controls */}
-      <Box
-        sx={{
-          position: 'absolute',
-          top: 14,
-          left: 14,
-          zIndex: 1000,
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 1,
-          alignItems: 'center',
-        }}
-      >
-        <ButtonGroup
-          size="small"
-          variant="contained"
-          sx={{
-            bgcolor: '#ffffff',
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.12)',
-            borderRadius: 1.5,
-            overflow: 'hidden',
-            '& .MuiButton-root': {
-              bgcolor: '#ffffff',
-              color: '#334155',
-              borderColor: '#e2e8f0',
-              fontWeight: 600,
-              fontSize: 12,
-              px: 1.5,
-              py: 0.75,
-              textTransform: 'none',
-              '&:hover': {
-                bgcolor: '#f8fafc',
-                color: '#0f172a',
-              },
-            },
-          }}
-        >
+      <Box className="rtm-float rtm-toolbar">
+        <div className="rtm-segmented">
           {validRoute.length > 0 && (
             <Tooltip title="Zoom to start location">
-              <button
-                type="button"
-                onClick={handleCenterStart}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  padding: '6px 12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: '#16a34a',
-                  borderRight: '1px solid #e2e8f0',
-                }}
-              >
-                <MapPin size={14} /> Start
+              <button type="button" className="rtm-seg-btn" onClick={handleCenterStart}>
+                <MapPin size={14} color="#0f9f6e" /> Start
               </button>
             </Tooltip>
           )}
 
           {validRoute.length > 0 && (
             <Tooltip title={isTripCompleted ? 'Zoom to end location' : 'Zoom to live current position'}>
-              <button
-                type="button"
-                onClick={handleCenterCurrentOrEnd}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  padding: '6px 12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: isTripCompleted ? '#dc2626' : '#2563eb',
-                  borderRight: '1px solid #e2e8f0',
-                }}
-              >
-                {isTripCompleted ? <Flag size={14} /> : <Crosshair size={14} />}
+              <button type="button" className="rtm-seg-btn" onClick={handleCenterCurrentOrEnd}>
+                {isTripCompleted ? <Flag size={14} color="#d92d20" /> : <Crosshair size={14} color="#0b7fc7" />}
                 {isTripCompleted ? 'End' : 'Current'}
               </button>
             </Tooltip>
@@ -1032,24 +879,8 @@ export default function RouteTrackingMap({
 
           {(validRoute.length > 1 || hasMultiTripPoints || searchRoute) && (
             <Tooltip title="Fit complete journey route in view">
-              <button
-                type="button"
-                onClick={handleFitEntireRoute}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  padding: '6px 12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: '#0284c7',
-                  borderRight: '1px solid #e2e8f0',
-                }}
-              >
-                <Navigation size={14} /> Fit Route
+              <button type="button" className="rtm-seg-btn" onClick={handleFitEntireRoute}>
+                <Navigation size={14} /> Fit route
               </button>
             </Tooltip>
           )}
@@ -1058,285 +889,116 @@ export default function RouteTrackingMap({
           <Tooltip title="Plan custom road route between addresses with OSRM">
             <button
               type="button"
+              className={`rtm-seg-btn${showSearch ? ' is-active' : ''}`}
+              aria-pressed={showSearch}
               onClick={() => setShowSearch(!showSearch)}
-              style={{
-                background: showSearch ? '#f3e8ff' : 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                padding: '6px 12px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 12,
-                fontWeight: 700,
-                color: '#4f1fd1',
-              }}
             >
-              <Search size={14} /> Plan / Search Route
+              <Search size={14} /> Plan route
             </button>
           </Tooltip>
-        </ButtonGroup>
+        </div>
 
         {/* Path Style Selector */}
-        {!routes && <Box
-          sx={{
-            display: 'flex',
-            bgcolor: '#ffffff',
-            borderRadius: 1.5,
-            p: 0.5,
-            boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
-            border: '1px solid #e2e8f0',
-            alignItems: 'center',
-            gap: 0.5,
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setPathStyle('purple-dotted')}
-            style={{
-              border: 'none',
-              background: pathStyle === 'purple-dotted' ? '#f3e8ff' : 'transparent',
-              color: pathStyle === 'purple-dotted' ? '#4f1fd1' : '#64748b',
-              fontWeight: pathStyle === 'purple-dotted' ? 700 : 500,
-              fontSize: 11,
-              padding: '4px 8px',
-              borderRadius: 4,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#4f1fd1' }} />
-            Road Estimate
-          </button>
-          <button
-            type="button"
-            onClick={() => setPathStyle('blue-solid')}
-            style={{
-              border: 'none',
-              background: pathStyle === 'blue-solid' ? '#eff6ff' : 'transparent',
-              color: pathStyle === 'blue-solid' ? '#2563eb' : '#64748b',
-              fontWeight: pathStyle === 'blue-solid' ? 700 : 500,
-              fontSize: 11,
-              padding: '4px 8px',
-              borderRadius: 4,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#2563eb' }} />
-            Solid Blue
-          </button>
-          <button
-            type="button"
-            onClick={() => setPathStyle('both')}
-            style={{
-              border: 'none',
-              background: pathStyle === 'both' ? '#f8fafc' : 'transparent',
-              color: pathStyle === 'both' ? '#0f172a' : '#64748b',
-              fontWeight: pathStyle === 'both' ? 700 : 500,
-              fontSize: 11,
-              padding: '4px 8px',
-              borderRadius: 4,
-              cursor: 'pointer',
-            }}
-          >
-            Both
-          </button>
-        </Box>}
+        {!routes && (
+          <div className="rtm-segmented" role="group" aria-label="Path style">
+            <button
+              type="button"
+              className={`rtm-seg-btn${pathStyle === 'purple-dotted' ? ' is-active' : ''}`}
+              aria-pressed={pathStyle === 'purple-dotted'}
+              onClick={() => setPathStyle('purple-dotted')}
+            >
+              <span className="rtm-dot" style={{ color: '#7c3aed' }} />
+              Road estimate
+            </button>
+            <button
+              type="button"
+              className={`rtm-seg-btn${pathStyle === 'blue-solid' ? ' is-active' : ''}`}
+              aria-pressed={pathStyle === 'blue-solid'}
+              onClick={() => setPathStyle('blue-solid')}
+            >
+              <span className="rtm-dot" style={{ color: '#2563eb' }} />
+              GPS path
+            </button>
+            <button
+              type="button"
+              className={`rtm-seg-btn${pathStyle === 'both' ? ' is-active' : ''}`}
+              aria-pressed={pathStyle === 'both'}
+              onClick={() => setPathStyle('both')}
+            >
+              Both
+            </button>
+          </div>
+        )}
 
         {/* Live OSRM Road Distance & Driving Time Pill */}
         {!routes && osrmLoading && !searchRoute && (
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-              bgcolor: 'rgba(255, 255, 255, 0.95)',
-              backdropFilter: 'blur(6px)',
-              px: 1.5,
-              py: 0.6,
-              borderRadius: 1.5,
-              border: '1px solid #d8b4fe',
-              fontSize: 12,
-              fontWeight: 600,
-              color: '#4f1fd1',
-            }}
-          >
-            <Sparkles size={14} color="#4f1fd1" className="animate-spin" />
-            <span>Calculating Road Path…</span>
-          </Box>
+          <div className="rtm-pill">
+            <Sparkles size={14} className="animate-spin" />
+            <span>Calculating road path…</span>
+          </div>
         )}
 
         {!routes && osrmRoute && !searchRoute && !osrmLoading && (
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-              bgcolor: 'rgba(255, 255, 255, 0.95)',
-              backdropFilter: 'blur(6px)',
-              px: 1.5,
-              py: 0.6,
-              borderRadius: 1.5,
-              border: '1px solid #d8b4fe',
-              boxShadow: '0 2px 8px rgba(79, 31, 209, 0.12)',
-              fontSize: 12,
-              fontWeight: 700,
-              color: '#4f1fd1',
-            }}
-          >
-            <Sparkles size={14} color="#4f1fd1" />
+          <div className="rtm-pill">
+            <Sparkles size={14} />
             <span>Road: {osrmRoute.distanceKm.toFixed(1)} km</span>
-            <span style={{ color: '#9333ea' }}>·</span>
+            <span aria-hidden="true">·</span>
             <span>{Math.round(osrmRoute.durationMin)} min</span>
-          </Box>
+          </div>
         )}
       </Box>
 
       {/* Floating Route Search & Directions Panel */}
       {showSearch && (
-        <Box
-          component="form"
-          onSubmit={handleSearchSubmit}
-          sx={{
-            position: 'absolute',
-            top: 60,
-            left: 14,
-            right: 14,
-            maxWidth: 860,
-            zIndex: 1000,
-            bgcolor: 'rgba(255, 255, 255, 0.98)',
-            backdropFilter: 'blur(10px)',
-            p: 1.5,
-            borderRadius: 2,
-            border: '1px solid #cbd5e1',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: 1.25,
-          }}
-        >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flex: 1, minWidth: 200 }}>
-            <Typography variant="caption" sx={{ fontWeight: 800, color: '#16a34a' }}>FROM:</Typography>
+        <Box component="form" onSubmit={handleSearchSubmit} className="rtm-float rtm-search">
+          <label className="rtm-field">
+            <span className="rtm-field-label"><span className="rtm-dot" style={{ color: '#0f9f6e' }} />From</span>
             <input
+              className="rtm-input"
               value={searchFrom}
               onChange={(e) => setSearchFrom(e.target.value)}
               placeholder="From (point A)"
-              style={{
-                width: '100%',
-                padding: '7px 10px',
-                fontSize: 12,
-                borderRadius: 6,
-                border: '1px solid #cbd5e1',
-                outline: 'none',
-              }}
             />
-          </Box>
+          </label>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flex: 1, minWidth: 200 }}>
-            <Typography variant="caption" sx={{ fontWeight: 800, color: '#dc2626' }}>TO:</Typography>
+          <label className="rtm-field">
+            <span className="rtm-field-label"><span className="rtm-dot" style={{ color: '#d92d20' }} />To</span>
             <input
+              className="rtm-input"
               value={searchTo}
               onChange={(e) => setSearchTo(e.target.value)}
               placeholder="To (point B)"
-              style={{
-                width: '100%',
-                padding: '7px 10px',
-                fontSize: 12,
-                borderRadius: 6,
-                border: '1px solid #cbd5e1',
-                outline: 'none',
-              }}
             />
-          </Box>
+          </label>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <button
-              type="submit"
-              disabled={searchLoading}
-              style={{
-                background: searchLoading ? '#94a3b8' : '#4f1fd1',
-                color: '#ffffff',
-                border: 'none',
-                padding: '7px 15px',
-                borderRadius: 6,
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: searchLoading ? 'not-allowed' : 'pointer',
-                boxShadow: '0 2px 6px rgba(79, 31, 209, 0.3)',
-              }}
-            >
-              {searchLoading ? 'Routing…' : 'Show Route'}
+          <div className="rtm-actions">
+            <button type="submit" className="rtm-btn rtm-btn--primary" disabled={searchLoading}>
+              {searchLoading ? 'Routing…' : 'Show route'}
             </button>
 
             {(startCoord || liveCoord) && (
-              <button
-                type="button"
-                onClick={handleUseJourneyPoints}
-                style={{
-                  background: '#f1f5f9',
-                  color: '#334155',
-                  border: '1px solid #cbd5e1',
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Use Device Coords
+              <button type="button" className="rtm-btn" onClick={handleUseJourneyPoints}>
+                Use device coords
               </button>
             )}
 
             {searchRoute && (
-              <button
-                type="button"
-                onClick={handleClearSearch}
-                style={{
-                  background: 'transparent',
-                  color: '#64748b',
-                  border: 'none',
-                  padding: '7px 6px',
-                  fontSize: 11,
-                  cursor: 'pointer',
-                  textDecoration: 'underline',
-                }}
-              >
+              <button type="button" className="rtm-btn rtm-btn--ghost" onClick={handleClearSearch}>
                 Clear
               </button>
             )}
-          </Box>
+          </div>
 
           {searchRoute && (
-            <Box
-              sx={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 2,
-                bgcolor: '#f5f3ff',
-                color: '#4f1fd1',
-                px: 1.5,
-                py: 0.75,
-                borderRadius: 1,
-                fontSize: 12,
-                fontWeight: 700,
-                border: '1px solid #d8b4fe',
-              }}
-            >
-              <span>🛣️ OSRM Road Distance: {searchRoute.distanceKm.toFixed(1)} km</span>
-              <span>⏱️ Driving Time: {Math.round(searchRoute.durationMin)} min</span>
-              <span style={{ fontSize: 11, fontWeight: 500, color: '#6d28d9' }}>(OSRM estimate, not recorded travel)</span>
-            </Box>
+            <div className="rtm-result">
+              <span>OSRM road distance: <strong>{searchRoute.distanceKm.toFixed(1)} km</strong></span>
+              <span>Driving time: <strong>{Math.round(searchRoute.durationMin)} min</strong></span>
+              <span className="rtm-result-note">OSRM estimate, not recorded travel</span>
+            </div>
           )}
 
           {searchError && (
-            <Typography variant="caption" sx={{ color: '#dc2626', fontWeight: 600, width: '100%' }}>
+            <Typography variant="caption" className="rtm-error" role="alert">
               {searchError}
             </Typography>
           )}
@@ -1344,126 +1006,45 @@ export default function RouteTrackingMap({
       )}
 
       {/* Top Right Controls: Tile Switcher & Fullscreen */}
-      <Box
-        sx={{
-          position: 'absolute',
-          top: 14,
-          right: 14,
-          zIndex: 1000,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 1,
-        }}
-      >
-        {/* Style Selector */}
-        <Box
-          sx={{
-            display: 'flex',
-            bgcolor: '#ffffff',
-            borderRadius: 1.5,
-            p: 0.5,
-            boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
-            border: '1px solid #e2e8f0',
-          }}
-        >
+      <Box className="rtm-float rtm-toolbar-right">
+        <div className="rtm-segmented" role="group" aria-label="Map style">
           {(['standard', 'humanitarian', 'voyager'] as MapTileProvider[]).map((styleKey) => (
             <button
               key={styleKey}
               type="button"
+              className={`rtm-seg-btn${mapStyle === styleKey ? ' is-active' : ''}`}
+              aria-pressed={mapStyle === styleKey}
               onClick={() => setMapStyle(styleKey)}
-              style={{
-                border: 'none',
-                background: mapStyle === styleKey ? '#eff6ff' : 'transparent',
-                color: mapStyle === styleKey ? '#2563eb' : '#64748b',
-                fontWeight: mapStyle === styleKey ? 700 : 500,
-                fontSize: 11,
-                padding: '4px 8px',
-                borderRadius: 4,
-                cursor: 'pointer',
-                textTransform: 'capitalize',
-              }}
+              style={{ textTransform: 'capitalize' }}
             >
               {styleKey}
             </button>
           ))}
-        </Box>
+        </div>
 
         {/* Fullscreen Button */}
         <IconButton
           onClick={toggleFullscreen}
           size="small"
           aria-label="Toggle Fullscreen"
-          sx={{
-            bgcolor: '#ffffff',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
-            border: '1px solid #e2e8f0',
-            color: '#334155',
-            '&:hover': { bgcolor: '#f8fafc' },
-          }}
+          className="rtm-icon-btn"
         >
           {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </IconButton>
       </Box>
 
-      {/* Bottom Route Legend Bar */}
+      {/* Bottom Route Legend */}
       {(validRoute.length > 0 || searchRoute) && (
-        <Box
-          sx={{
-            position: 'absolute',
-            bottom: 14,
-            left: 14,
-            zIndex: 1000,
-            bgcolor: 'rgba(255, 255, 255, 0.95)',
-            backdropFilter: 'blur(8px)',
-            px: 2,
-            py: 1,
-            borderRadius: 1.5,
-            border: '1px solid #cbd5e1',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 2.5,
-            fontSize: 12,
-            color: '#334155',
-          }}
-        >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: '#16a34a' }} />
-            <Typography variant="caption" sx={{ fontWeight: 600 }}>Start Location</Typography>
-          </Box>
-
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Box
-              sx={{
-                width: 24,
-                height: 5,
-                borderRadius: 2,
-                bgcolor: '#4f1fd1',
-                border: '1px dashed #ffffff',
-              }}
-            />
-            <Typography variant="caption" sx={{ fontWeight: 700, color: '#4f1fd1' }}>
-              OSRM road estimate (not recorded travel)
-            </Typography>
-          </Box>
-
+        <Box className="rtm-float rtm-legend tg-map-legend" aria-label="Map legend">
+          <span className="tg-map-legend-item"><span className="rtm-swatch-dot" style={{ color: '#0f9f6e' }} />Start location</span>
+          <span className="tg-map-legend-item"><span className="tg-map-legend-swatch rtm-swatch-dotted" style={{ color: '#7c3aed' }} />OSRM road estimate (not recorded travel)</span>
           {pathStyle !== 'purple-dotted' && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ width: 20, height: 4, borderRadius: 1, bgcolor: '#2563eb' }} />
-              <Typography variant="caption" sx={{ fontWeight: 600 }}>GPS Telemetry Line</Typography>
-            </Box>
+            <span className="tg-map-legend-item"><span className="tg-map-legend-swatch rtm-swatch-line" style={{ color: '#2563eb' }} />GPS telemetry path</span>
           )}
-
           {isTripCompleted ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: '#dc2626' }} />
-              <Typography variant="caption" sx={{ fontWeight: 600 }}>End Location</Typography>
-            </Box>
+            <span className="tg-map-legend-item"><span className="rtm-swatch-dot" style={{ color: '#d92d20' }} />End location</span>
           ) : (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: '#2563eb' }} />
-              <Typography variant="caption" sx={{ fontWeight: 600 }}>Current Live Position</Typography>
-            </Box>
+            <span className="tg-map-legend-item"><span className="rtm-swatch-dot" style={{ color: '#0b7fc7' }} />Current live position</span>
           )}
         </Box>
       )}

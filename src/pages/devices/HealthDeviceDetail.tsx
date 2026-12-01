@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Box, Button, Checkbox, CircularProgress, Stack, TextField, Typography } from '@mui/material'
+import { Box, Button, Checkbox, CircularProgress, TextField, Typography } from '@mui/material'
 import { Favorite, MonitorHeart, DirectionsWalk, Bedtime, Thermostat, WaterDrop } from '@mui/icons-material'
+import { ArrowLeft, HeartPulse } from 'lucide-react'
 import {
   CartesianGrid,
   Line,
@@ -17,15 +18,18 @@ import {
   type DeviceHealthSummary,
   type HealthReading,
 } from '../../services/api'
+import PageHeader from '../../components/common/PageHeader'
+import { statusClassName, statusLabel } from './deviceStatus'
+import './devices.css'
 
 const measurements = [
-  { name: 'Heart rate', title: 'Heart Rate', unit: 'BPM', color: '#2196ff', icon: Favorite },
-  { name: 'Blood pressure', title: 'Blood pressure', unit: 'mmHg', color: '#ff5722', icon: MonitorHeart },
-  { name: 'Step counter', title: 'Pedometer data', unit: 'Steps', color: '#00998c', icon: DirectionsWalk },
-  { name: 'Sleep', title: 'Sleep data', unit: 'Minutes', color: '#ffba00', icon: Bedtime },
-  { name: 'Temperature', title: 'Temperature', unit: '°C', color: '#00998c', icon: Thermostat },
-  { name: 'Blood Oxygen', title: 'Blood Oxygen', unit: '%', color: '#00998c', icon: WaterDrop },
-  { name: 'Blood glucose', title: 'Blood glucose', unit: 'mmol/L', color: '#805ad5', icon: WaterDrop },
+  { name: 'Heart rate', title: 'Heart Rate', unit: 'BPM', color: '#e5484d', icon: Favorite },
+  { name: 'Blood pressure', title: 'Blood pressure', unit: 'mmHg', color: '#d9622b', icon: MonitorHeart },
+  { name: 'Step counter', title: 'Pedometer data', unit: 'Steps', color: '#0f9f6e', icon: DirectionsWalk },
+  { name: 'Sleep', title: 'Sleep data', unit: 'Minutes', color: '#6e56cf', icon: Bedtime },
+  { name: 'Temperature', title: 'Temperature', unit: '°C', color: '#c27803', icon: Thermostat },
+  { name: 'Blood Oxygen', title: 'Blood Oxygen', unit: '%', color: '#0b7fc7', icon: WaterDrop },
+  { name: 'Blood glucose', title: 'Blood glucose', unit: 'mmol/L', color: '#8e4ec6', icon: WaterDrop },
   { name: 'HRV', title: 'Heart rate variability', unit: 'ms', color: '#0f766e', icon: MonitorHeart },
 ]
 
@@ -113,9 +117,10 @@ function HealthChartPanel({
     .sort((first, second) => Date.parse(first.timestamp) - Date.parse(second.timestamp))
 
   return (
-    <Box component="section" aria-label={`${name} chart`} sx={{ border: '1px solid #e3e3e3', minWidth: 0 }}>
+    <Box component="section" aria-label={`${name} chart`} className="tg-card" sx={{ minWidth: 0 }}>
       <Box
         component="form"
+        className="tg-card-header"
         onSubmit={(event) => {
           event.preventDefault()
           if (!start || !end || start > end) {
@@ -125,38 +130,42 @@ function HealthChartPanel({
           setError('')
           setRange({ start, end })
         }}
-        sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', p: 1.25, bgcolor: '#f2f2f2', borderLeft: '4px solid #00998c' }}
       >
-        <Typography sx={{ fontSize: 14 }}>{name}</Typography>
-        <TextField required type="date" size="small" value={start} onChange={(event) => setStart(event.target.value)} sx={{ width: 170, bgcolor: '#fff', '& .MuiOutlinedInput-root': { borderRadius: 0 } }} slotProps={{ htmlInput: { 'aria-label': `${name} start date` } }} />
-        <TextField required type="date" size="small" value={end} onChange={(event) => setEnd(event.target.value)} sx={{ width: 170, bgcolor: '#fff', '& .MuiOutlinedInput-root': { borderRadius: 0 } }} slotProps={{ htmlInput: { min: start, 'aria-label': `${name} end date` } }} />
-        <Button type="submit" variant="contained" sx={{ bgcolor: '#00998c', borderRadius: 0.3, height: 38 }}>Lookup</Button>
-      </Box>
-      {error && <Typography role="alert" color="error" sx={{ p: 1 }}>{error}</Typography>}
-      <Box sx={{ height: 380, position: 'relative', bgcolor: '#fff', p: 2.5 }}>
-        <Typography sx={{ textAlign: 'center', fontSize: 19, color: '#444' }}>{title} — {imei}</Typography>
-        <Typography sx={{ textAlign: 'center', color: '#666', fontSize: 13, mt: 1 }}>{range.start} to {range.end}</Typography>
-        <Typography sx={{ position: 'absolute', left: 14, top: '50%', writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontSize: 12, color: '#666' }}>{unit}</Typography>
-        <Box sx={{ position: 'absolute', inset: '95px 25px 45px 52px', borderBottom: '1px solid #c5d5f4' }}>
-          {points.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={points} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="label" hide />
-                <YAxis width={42} />
-                <ChartTooltip />
-                <Line type="monotone" dataKey="value" stroke="#00998c" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          ) : (
-            <Box sx={{ height: '100%', display: 'grid', placeContent: 'center', gap: 1, textAlign: 'center' }}>
-              {latestValue && <Typography sx={{ color: '#334155', fontWeight: 600 }}>Latest: {latestValue}</Typography>}
-              <Typography role="status" sx={{ fontSize: 13, color: '#777', fontWeight: 600 }}>
-                {latestValue ? 'The API has no history for this metric.' : 'No readings returned by the API.'}
-              </Typography>
-            </Box>
-          )}
+        <Box sx={{ minWidth: 0 }}>
+          <h3 className="tg-card-title">{title}</h3>
+          <p className="tg-card-subtitle">
+            <Box component="span" sx={{ fontFamily: 'var(--tg-font-mono)' }}>{imei}</Box> · {range.start} to {range.end}
+          </p>
         </Box>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+          <Typography component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{name}</Typography>
+          <TextField required type="date" size="small" value={start} onChange={(event) => setStart(event.target.value)} sx={{ width: 160 }} slotProps={{ htmlInput: { 'aria-label': `${name} start date` } }} />
+          <TextField required type="date" size="small" value={end} onChange={(event) => setEnd(event.target.value)} sx={{ width: 160 }} slotProps={{ htmlInput: { min: start, 'aria-label': `${name} end date` } }} />
+          <Button type="submit" variant="outlined" size="small" sx={{ height: 38 }}>Lookup</Button>
+        </Box>
+      </Box>
+      {error && <Typography role="alert" color="error" variant="body2" sx={{ px: 2.5, pt: 1.5 }}>{error}</Typography>}
+      <Box sx={{ height: 300, position: 'relative', p: 2.5, pl: 5 }}>
+        <Typography sx={{ position: 'absolute', left: 12, top: '50%', writingMode: 'vertical-rl', transform: 'translateY(-50%) rotate(180deg)', fontSize: 11, fontWeight: 600, color: 'text.secondary' }}>{unit}</Typography>
+        {points.length > 0 ? (
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={points} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#eef2f6" vertical={false} />
+              <XAxis dataKey="label" hide />
+              <YAxis width={42} tick={{ fontSize: 11, fill: '#6b7a8c' }} axisLine={false} tickLine={false} />
+              <ChartTooltip />
+              <Line type="monotone" dataKey="value" stroke="#0b7fc7" strokeWidth={2} dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        ) : (
+          <Box className="tg-empty" sx={{ height: '100%', py: 0 }}>
+            <span className="tg-empty-icon"><HeartPulse size={22} /></span>
+            {latestValue && <span className="tg-empty-title">Latest: {latestValue}</span>}
+            <Typography role="status" component="span" className="tg-empty-text">
+              {latestValue ? 'The API has no history for this metric.' : 'No readings returned by the API.'}
+            </Typography>
+          </Box>
+        )}
       </Box>
     </Box>
   )
@@ -241,77 +250,153 @@ export default function HealthDeviceDetail({ device, onBack }: { device: Device;
     .map(([label, value]) => [label, displayValue(value)] as [string, string | null])
     .filter((entry): entry is [string, string] => entry[1] !== null)
 
+  const summaryStats = summary
+    ? ([
+        ['Average heart rate', summary.average_bpm],
+        ['Maximum heart rate', summary.max_bpm],
+        ['Minimum heart rate', summary.min_bpm],
+        ['Readings', readings.length],
+      ] as Array<[string, unknown]>).filter(([, value]) => value != null)
+    : []
+
   return (
-    <Stack spacing={1.5} sx={{ bgcolor: '#fff' }}>
-      <Box><Button onClick={onBack}>Back to Health Data</Button></Box>
-      {healthError && <Typography role="alert" color="error">{healthError}</Typography>}
-      <Box sx={{ bgcolor: '#f2f2f2', p: 1.5 }}>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(4, 1fr)' } }}>
-          {info.map(([label, value]) => (
-            <Box key={label} sx={{ display: 'flex', minWidth: 0, border: '1px solid #e3e3e3' }}>
-              <Typography sx={{ width: 130, flexShrink: 0, p: 1.5, bgcolor: '#e7e7e7', textAlign: 'center', fontSize: 14 }}>{label}</Typography>
-              <Typography sx={{ bgcolor: '#fff', flex: 1, p: 1.5, overflowWrap: 'anywhere', fontSize: 14 }}>{displayValue(value) ?? '—'}</Typography>
+    <Box className="dv-page">
+      <Box sx={{ mb: '-12px' }}>
+        <Button onClick={onBack} color="inherit" size="small" startIcon={<ArrowLeft size={16} />} sx={{ color: 'text.secondary' }}>
+          Back to Health Data
+        </Button>
+      </Box>
+
+      <PageHeader
+        eyebrow="Health data"
+        title={displayValue(device.device_name ?? device.serial_number) ?? 'Device'}
+        subtitle={<>IMEI <Box component="span" sx={{ fontFamily: 'var(--tg-font-mono)' }}>{device.imei ?? '—'}</Box>{device.company ? ` · ${device.company}` : ''}</>}
+        icon={<HeartPulse />}
+        actions={<span className={statusClassName(device.status)}>{statusLabel(device.status)}</span>}
+      />
+
+      {healthError && <Typography role="alert" color="error" variant="body2">{healthError}</Typography>}
+
+      <Box className="tg-card">
+        <Box className="tg-card-header">
+          <Box>
+            <h2 className="tg-card-title">Device</h2>
+            <p className="tg-card-subtitle">Identity and connectivity</p>
+          </Box>
+          {loading && <CircularProgress size={18} />}
+        </Box>
+        <Box className="tg-card-body">
+          <dl className="dv-dl">
+            {info.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd style={label === 'IMEI' || label === 'SIM' ? { fontFamily: 'var(--tg-font-mono)', fontSize: '0.82rem' } : undefined}>
+                  {label === 'Status' ? <span className={statusClassName(device.status)}>{displayValue(value) ?? '—'}</span> : displayValue(value) ?? '—'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Box>
+      </Box>
+
+      {summaryStats.length > 0 && (
+        <Box className="tg-kpi-grid">
+          {summaryStats.map(([label, value]) => (
+            <Box key={label} className="tg-kpi">
+              <span className="tg-kpi-label">{label}</span>
+              <span className="tg-kpi-value">{displayValue(value) ?? '—'}</span>
             </Box>
           ))}
         </Box>
-        {loading && <Box sx={{ display: 'flex', justifyContent: 'center', p: 2 }}><CircularProgress size={24} /></Box>}
-        {summary && <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
-          {[
-            ['Average heart rate', summary.average_bpm],
-            ['Maximum heart rate', summary.max_bpm],
-            ['Minimum heart rate', summary.min_bpm],
-            ['Readings', readings.length],
-          ].map(([label, value]) => value != null && (
-            <Box key={label} sx={{ bgcolor: '#fff', border: '1px solid #e3e3e3', px: 1.5, py: 1 }}>
-              <Typography sx={{ color: '#666', fontSize: 12 }}>{label}</Typography>
-              <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{displayValue(value) ?? '—'}</Typography>
+      )}
+
+      {latestVitals.length > 0 && (
+        <Box className="tg-card">
+          <Box className="tg-card-header">
+            <Box>
+              <h2 className="tg-card-title">Latest vitals</h2>
+              <p className="tg-card-subtitle">Most recent value reported for each measurement</p>
             </Box>
-          ))}
-        </Box>}
-        {latestVitals.length > 0 && <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
-          {latestVitals.map(([label, value]) => (
-            <Box key={label} sx={{ bgcolor: '#fff', border: '1px solid #e3e3e3', px: 1.5, py: 1 }}>
-              <Typography sx={{ color: '#666', fontSize: 12 }}>{label}</Typography>
-              <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{value}</Typography>
+          </Box>
+          <Box className="tg-card-body">
+            <dl className="dv-dl">
+              {latestVitals.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd style={{ fontSize: '1.05rem', fontWeight: 600 }}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </Box>
+        </Box>
+      )}
+
+      {telemetryDetails.length > 0 && (
+        <Box className="tg-card">
+          <Box className="tg-card-header">
+            <Box>
+              <h2 className="tg-card-title">Telemetry</h2>
+              <p className="tg-card-subtitle">Battery, GPS, network and sensor details</p>
             </Box>
-          ))}
-        </Box>}
-        {telemetryDetails.length > 0 && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 0.5, mt: 1 }}>
-          {telemetryDetails.map(([label, value]) => (
-            <Box key={label} sx={{ display: 'flex', border: '1px solid #e3e3e3', bgcolor: '#fff' }}>
-              <Typography sx={{ color: '#666', p: 1, fontSize: 12, flex: 1 }}>{label}</Typography>
-              <Typography sx={{ fontWeight: 600, p: 1, fontSize: 12, overflowWrap: 'anywhere' }}>{displayValue(value) ?? '—'}</Typography>
-            </Box>
-          ))}
-        </Box>}
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, bgcolor: '#fff', p: 1, mt: 1 }}>
-          <Typography sx={{ width: 100, fontSize: 14 }}>Health Data</Typography>
-          {measurements.map((measurement) => (
-            <Box component="label" key={measurement.name} sx={{ display: 'flex', alignItems: 'center', border: '1px solid #ddd', cursor: 'pointer' }}>
-              <Box component="span" sx={{ p: 0.8, bgcolor: visible.includes(measurement.name) ? '#5cb879' : '#e1e1e1', color: visible.includes(measurement.name) ? '#fff' : '#555', fontSize: 13 }}>{measurement.name}</Box>
-              <Checkbox size="small" checked={visible.includes(measurement.name)} onChange={(event) => setVisible((current) => event.target.checked ? [...current, measurement.name] : current.filter((value) => value !== measurement.name))} slotProps={{ input: { 'aria-label': `Show ${measurement.name} chart` } }} sx={{ p: 0.4, color: '#ccc', '&.Mui-checked': { color: '#5cb879' } }} />
-            </Box>
-          ))}
+          </Box>
+          <Box className="tg-card-body">
+            <dl className="dv-dl dv-dl--compact">
+              {telemetryDetails.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{displayValue(value) ?? '—'}</dd>
+                </div>
+              ))}
+            </dl>
+          </Box>
+        </Box>
+      )}
+
+      <Box className="tg-card">
+        <Box className="tg-card-header">
+          <Box>
+            <h2 className="tg-card-title">Health Data</h2>
+            <p className="tg-card-subtitle">Choose which measurement charts to show</p>
+          </Box>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+            {measurements.map((measurement) => {
+              const on = visible.includes(measurement.name)
+              return (
+                <Box component="label" key={measurement.name} className={`dv-pill-toggle${on ? ' dv-pill-toggle--on' : ''}`}>
+                  <Checkbox size="small" checked={on} onChange={(event) => setVisible((current) => event.target.checked ? [...current, measurement.name] : current.filter((value) => value !== measurement.name))} slotProps={{ input: { 'aria-label': `Show ${measurement.name} chart` } }} sx={{ p: 0.5 }} />
+                  {measurement.name}
+                </Box>
+              )
+            })}
+          </Box>
+        </Box>
+        <Box className="tg-card-body">
+          <Box className="dv-metric-grid">
+            {measurements.map((measurement) => (
+              <Button
+                key={measurement.name}
+                className="dv-metric-tile"
+                onClick={() => document.getElementById(`health-${measurement.name.replaceAll(' ', '-')}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                disabled={!visible.includes(measurement.name)}
+              >
+                <Box component="span" className="dv-metric-icon" sx={{ color: measurement.color, bgcolor: `${measurement.color}14` }}>
+                  <measurement.icon sx={{ fontSize: 22 }} />
+                </Box>
+                <Box component="span" sx={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span>{measurement.name}</span>
+                  <Box component="span" sx={{ fontSize: 12, fontWeight: 500, color: 'text.secondary' }}>
+                    {displayValue(metricValues[measurement.name]) ?? measurement.unit}
+                  </Box>
+                </Box>
+              </Button>
+            ))}
+          </Box>
         </Box>
       </Box>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(4, 1fr)' }, gap: 1.5, p: 2 }}>
-        {measurements.map((measurement) => (
-          <Button
-            key={measurement.name}
-            onClick={() => document.getElementById(`health-${measurement.name.replaceAll(' ', '-')}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            disabled={!visible.includes(measurement.name)}
-            sx={{ bgcolor: measurement.color, color: '#fff', borderRadius: 1, minHeight: 125, display: 'flex', flexDirection: 'column', gap: 1, '&:hover': { bgcolor: measurement.color, filter: 'brightness(.95)' }, '&.Mui-disabled': { bgcolor: measurement.color, color: '#fff', opacity: 0.6 } }}
-          >
-            <Box sx={{ width: 68, height: 68, borderRadius: '50%', border: '2px solid #fff', display: 'grid', placeItems: 'center', bgcolor: 'rgba(0,0,0,.15)' }}>
-              <measurement.icon sx={{ fontSize: 44 }} />
-            </Box>
-            <Typography sx={{ fontSize: 14 }}>{measurement.name}</Typography>
-          </Button>
-        ))}
-      </Box>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 0.5 }}>
+
+      <Box className="dv-chart-grid">
         {measurements.filter((measurement) => visible.includes(measurement.name)).map((measurement) => (
-          <Box key={measurement.name} id={`health-${measurement.name.replaceAll(' ', '-')}`}>
+          <Box key={measurement.name} id={`health-${measurement.name.replaceAll(' ', '-')}`} sx={{ minWidth: 0, scrollMarginTop: 80 }}>
             <HealthChartPanel
               {...measurement}
               imei={device.imei ?? device.serial_number}
@@ -321,6 +406,6 @@ export default function HealthDeviceDetail({ device, onBack }: { device: Device;
           </Box>
         ))}
       </Box>
-    </Stack>
+    </Box>
   )
 }

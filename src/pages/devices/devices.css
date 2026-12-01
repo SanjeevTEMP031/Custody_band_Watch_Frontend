@@ -1,0 +1,399 @@
+/* =========================================================
+   Device section pages (Devices, Add Device, Bulk Sell, SIM cards,
+   Health data). Builds on tokens in src/index.css and the shared
+   patterns in src/styles/ui.css.
+   ========================================================= */
+
+.dv-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.dv-section-nav {
+  width: 100%;
+}
+
+.dv-section-nav nav {
+  margin-bottom: 0 !important;
+}
+
+/* Card toolbar (filters) */
+.dv-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--tg-border);
+}
+
+.dv-toolbar-spacer {
+  flex: 1 1 auto;
+}
+
+.dv-toolbar .MuiTextField-root {
+  min-width: 0;
+}
+
+/* Card footer (pagination) */
+.dv-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-top: 1px solid var(--tg-border);
+  font-size: 0.82rem;
+  color: var(--tg-text-muted);
+}
+
+.dv-footer-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.dv-pager-label {
+  min-width: 56px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--tg-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* KPI helpers */
+.dv-kpi-hint {
+  font-size: 0.76rem;
+  color: var(--tg-text-muted);
+}
+
+.dv-kpi-value--success { color: var(--tg-success); }
+.dv-kpi-value--danger { color: var(--tg-danger); }
+.dv-kpi-value--muted { color: var(--tg-text-muted); }
+
+/* Scroll region for wide tables */
+.dv-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tg-border-strong) transparent;
+}
+
+.dv-table-scroll::-webkit-scrollbar { height: 10px; }
+.dv-table-scroll::-webkit-scrollbar-track { background: transparent; }
+.dv-table-scroll::-webkit-scrollbar-thumb {
+  background: var(--tg-border-strong);
+  border-radius: 8px;
+  border: 2px solid var(--tg-surface);
+}
+.dv-table-scroll::-webkit-scrollbar-thumb:hover { background: var(--tg-text-faint); }
+
+/* Device table */
+.dv-table .MuiTableCell-root {
+  white-space: nowrap;
+  font-size: 0.84rem;
+  color: var(--tg-text-secondary);
+  padding: 12px 16px;
+}
+
+.dv-table .MuiTableCell-head {
+  height: 44px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.dv-table .MuiTableBody-root .MuiTableRow-root {
+  height: 56px;
+}
+
+.dv-sticky {
+  position: sticky;
+  z-index: 1;
+  background: var(--tg-surface);
+}
+
+.dv-table .MuiTableCell-head.dv-sticky {
+  background: var(--tg-surface-muted);
+  z-index: 3;
+}
+
+.dv-table .MuiTableRow-hover:hover .dv-sticky {
+  background: var(--tg-surface-muted);
+}
+
+.dv-table .MuiTableRow-root.Mui-selected .dv-sticky {
+  background: var(--tg-primary-soft);
+}
+
+.dv-sticky--left-edge {
+  box-shadow: inset -1px 0 0 var(--tg-border);
+}
+
+.dv-sticky--right-edge {
+  box-shadow: inset 1px 0 0 var(--tg-border);
+}
+
+.dv-mono {
+  font-family: var(--tg-font-mono);
+  font-size: 0.8rem;
+  letter-spacing: -0.01em;
+  color: var(--tg-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-strong {
+  font-weight: 600;
+  color: var(--tg-text);
+}
+
+.dv-muted {
+  color: var(--tg-text-muted);
+}
+
+/* Table density toolbar */
+.dv-density {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+}
+
+.dv-density-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dv-density-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--tg-text-muted);
+  white-space: nowrap;
+}
+
+.dv-density-value {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--tg-text);
+  min-width: 40px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-segmented {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--tg-border);
+  border-radius: var(--tg-radius-md);
+  background: var(--tg-surface);
+}
+
+.dv-segmented .MuiButton-root {
+  min-width: 0;
+  padding: 2px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border-radius: 6px;
+  color: var(--tg-text-muted);
+}
+
+.dv-segmented .MuiButton-root[aria-pressed='true'] {
+  background: var(--tg-primary-soft);
+  color: var(--tg-primary);
+}
+
+/* Form layout (Add device / Bulk sell) */
+.dv-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 760px;
+}
+
+.dv-field {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 8px 24px;
+  align-items: start;
+}
+
+.dv-field-label {
+  padding-top: 9px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--tg-text);
+}
+
+.dv-field-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--tg-text-muted);
+}
+
+.dv-form-actions {
+  display: flex;
+  gap: 8px;
+  padding-left: 204px;
+}
+
+@media (max-width: 640px) {
+  .dv-field { grid-template-columns: 1fr; gap: 6px; }
+  .dv-field-label { padding-top: 0; }
+  .dv-form-actions { padding-left: 0; }
+  .dv-toolbar, .dv-footer, .dv-density { padding-left: 16px; padding-right: 16px; }
+  .dv-pager { margin-left: 0; }
+}
+
+.dv-file-drop {
+  display: flex !important;
+  align-items: center;
+  justify-content: flex-start !important;
+  gap: 10px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 16px !important;
+  border: 1px dashed var(--tg-border-strong) !important;
+  border-radius: var(--tg-radius-md) !important;
+  background: var(--tg-surface-muted) !important;
+  color: var(--tg-text-secondary) !important;
+  font-weight: 500 !important;
+  text-align: left;
+}
+
+.dv-file-drop:hover {
+  border-color: var(--tg-primary) !important;
+  background: var(--tg-primary-soft) !important;
+}
+
+/* Definition grid (health detail) */
+.dv-dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+
+.dv-dl dt {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--tg-text-muted);
+  margin-bottom: 4px;
+}
+
+.dv-dl dd {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--tg-text);
+  overflow-wrap: anywhere;
+}
+
+.dv-dl--compact {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px 20px;
+}
+
+.dv-dl--compact dd {
+  font-size: 0.82rem;
+}
+
+/* Metric toggles (health detail) */
+.dv-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px 0 2px;
+  height: 32px;
+  border: 1px solid var(--tg-border);
+  border-radius: var(--tg-radius-pill);
+  background: var(--tg-surface);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--tg-text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.dv-pill-toggle:hover {
+  border-color: var(--tg-border-strong);
+}
+
+.dv-pill-toggle--on {
+  background: var(--tg-primary-soft);
+  border-color: #cfe6f6;
+  color: var(--tg-primary);
+}
+
+/* Measurement tiles (health detail) */
+.dv-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 16px;
+}
+
+.dv-metric-tile.MuiButton-root {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  min-height: 72px;
+  border: 1px solid var(--tg-border);
+  border-radius: var(--tg-radius-lg);
+  background: var(--tg-surface);
+  box-shadow: var(--tg-shadow-xs);
+  color: var(--tg-text);
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.dv-metric-tile.MuiButton-root:hover {
+  border-color: var(--tg-border-strong);
+  background: var(--tg-surface-muted);
+}
+
+.dv-metric-tile.MuiButton-root.Mui-disabled {
+  color: var(--tg-text-faint);
+  background: var(--tg-surface-muted);
+  box-shadow: none;
+}
+
+.dv-metric-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+}
+
+.dv-metric-tile.Mui-disabled .dv-metric-icon {
+  opacity: 0.45;
+}
+
+.dv-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1100px) {
+  .dv-chart-grid { grid-template-columns: 1fr; }
+}

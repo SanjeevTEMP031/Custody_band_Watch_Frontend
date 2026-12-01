@@ -1,0 +1,652 @@
+/* =========================================================
+   Monitoring Center (LivePeoplePage / MonitoringMap)
+   Uses tokens from src/index.css and patterns from src/styles/ui.css.
+   ========================================================= */
+
+.mc-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* ── Workspace: device panel + map ────────────────────────────────────────── */
+.mc-workspace {
+  display: grid;
+  grid-template-columns: var(--mc-panel-w, 330px) 16px minmax(0, 1fr);
+  align-items: stretch;
+  min-width: 0;
+}
+
+/* Draggable divider between the device panel and the map card */
+.mc-resizer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.mc-resizer::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.mc-resizer-grip {
+  position: relative;
+  width: 6px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  transition: background 0.15s ease, border-color 0.15s ease, height 0.15s ease;
+}
+
+.mc-resizer:hover::before,
+.mc-resizer:focus-visible::before,
+.mc-resizer.is-dragging::before {
+  background: var(--tg-primary, #0b7fc7);
+  opacity: 0.35;
+}
+
+.mc-resizer:hover .mc-resizer-grip,
+.mc-resizer:focus-visible .mc-resizer-grip,
+.mc-resizer.is-dragging .mc-resizer-grip {
+  height: 64px;
+  border-color: var(--tg-primary, #0b7fc7);
+  background: var(--tg-primary, #0b7fc7);
+}
+
+body.mc-resizing,
+body.mc-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+@media (max-width: 1024px) {
+  .mc-workspace { grid-template-columns: 1fr; gap: 16px; }
+  .mc-resizer { display: none; }
+}
+
+/* Device panel */
+.mc-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mc-panel-head {
+  padding: 16px 16px 4px;
+}
+
+.mc-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 650;
+  color: var(--tg-text);
+}
+
+.mc-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--tg-surface-sunken);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--tg-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-panel-sub {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: var(--tg-text-muted);
+}
+
+.mc-panel-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 14px;
+  border-bottom: 1px solid var(--tg-border);
+}
+
+.mc-filter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.mc-search {
+  display: flex;
+  gap: 8px;
+}
+
+.mc-search-btn.MuiButton-root {
+  flex-shrink: 0;
+  min-width: 76px;
+  border-radius: var(--tg-radius-md);
+}
+
+.mc-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: max(420px, calc(100dvh - 560px));
+  overflow-y: auto;
+  padding: 8px;
+  scrollbar-width: thin;
+}
+
+@media (max-width: 1024px) {
+  .mc-list { max-height: 360px; }
+}
+
+.mc-item.MuiButton-root {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  margin-bottom: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  color: var(--tg-text);
+  text-align: left;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.mc-item.MuiButton-root:hover { background: var(--tg-surface-muted); }
+
+.mc-item--selected.MuiButton-root,
+.mc-item--selected.MuiButton-root:hover {
+  background: var(--tg-primary-soft);
+  border-color: #cfe6f6;
+}
+
+.mc-item--selected.MuiButton-root::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--tg-primary);
+}
+
+/* Avatar with status dot */
+.mc-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #e7eef6, #d6e2ef);
+  color: #33475e;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.mc-item--selected .mc-avatar {
+  background: linear-gradient(135deg, #d7ecfa, #bcdcf3);
+  color: var(--tg-primary-hover);
+}
+
+.mc-avatar--lg {
+  width: 46px;
+  height: 46px;
+  flex-basis: 46px;
+  border-radius: 12px;
+  font-size: 0.95rem;
+}
+
+.mc-avatar--empty { color: var(--tg-text-faint); background: var(--tg-surface-sunken); }
+
+.mc-avatar-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--tg-surface);
+  background: var(--tg-neutral);
+}
+
+.mc-dot--online { background: var(--tg-success); }
+.mc-dot--warning { background: var(--tg-warning); }
+.mc-dot--danger { background: var(--tg-danger); }
+
+.mc-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mc-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mc-item-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-item--selected .mc-item-name { color: var(--tg-primary-hover); }
+
+.mc-item-time {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  color: var(--tg-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--tg-text-muted);
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.mc-mono {
+  font-family: var(--tg-font-mono);
+  font-size: 0.72rem;
+  letter-spacing: -0.01em;
+}
+
+.mc-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px 1px 4px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-battery--good { color: #0b7a55; background: var(--tg-success-soft); }
+.mc-battery--mid { color: #8a5a00; background: var(--tg-warning-soft); }
+.mc-battery--low { color: #b42318; background: var(--tg-danger-soft); }
+.mc-battery--none { color: var(--tg-text-muted); background: var(--tg-surface-sunken); }
+
+.mc-panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  border-top: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+  font-size: 0.76rem;
+  color: var(--tg-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mc-pager-label {
+  min-width: 40px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--tg-text);
+}
+
+/* ── Map card ─────────────────────────────────────────────────────────────── */
+.mc-map-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mc-selected {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 14px;
+}
+
+.mc-selected-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.mc-selected-id {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mc-focus-btn.MuiButton-root {
+  flex-shrink: 0;
+  align-self: flex-start;
+  border-radius: 8px;
+  font-weight: 600;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.mc-selected-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mc-selected-name {
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--tg-text);
+}
+
+.mc-selected-sub {
+  font-size: 0.78rem;
+  color: var(--tg-text-muted);
+}
+
+.mc-model {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--tg-radius-sm);
+  background: var(--tg-surface-sunken);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--tg-text-secondary);
+}
+
+/* Key facts as a row of stat cells */
+.mc-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, auto));
+  justify-content: start;
+  border: 1px solid var(--tg-border);
+  border-radius: 10px;
+  background: var(--tg-surface-muted);
+  overflow: hidden;
+}
+
+.mc-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 18px 10px 14px;
+  border-left: 1px solid var(--tg-border);
+}
+
+.mc-stat:first-child { border-left: 0; }
+
+@media (max-width: 1280px) {
+  .mc-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mc-stat:nth-child(4) { border-left: 0; }
+  .mc-stat:nth-child(n + 4) { border-top: 1px solid var(--tg-border); }
+}
+
+@media (max-width: 600px) {
+  .mc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mc-stat { border-left: 0; border-top: 1px solid var(--tg-border); }
+  .mc-stat:nth-child(even) { border-left: 1px solid var(--tg-border); }
+  .mc-stat:nth-child(-n + 2) { border-top: 0; }
+}
+
+.mc-stat-label {
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tg-text-faint);
+}
+
+.mc-stat-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--tg-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-stat-value .mc-mono { font-size: 0.8rem; font-weight: 500; }
+
+.mc-battery-icon.mc-battery--good,
+.mc-battery-icon.mc-battery--mid,
+.mc-battery-icon.mc-battery--low,
+.mc-battery-icon.mc-battery--none { background: none; padding: 0; }
+
+.mc-meter {
+  display: block;
+  width: 72px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--tg-border) !important;
+  overflow: hidden;
+}
+
+.mc-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+}
+
+/* Feature tabs */
+.mc-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--tg-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mc-tabs::-webkit-scrollbar { display: none; }
+
+/* Feature tabs as a page-level bar under the Monitoring Center heading */
+.mc-tabs--page {
+  margin-top: -6px;
+  padding: 0 8px;
+  border: 1px solid var(--tg-border);
+  border-radius: 12px;
+  background: var(--tg-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.mc-tabs--page .MuiButton-root { height: 46px; }
+.mc-tabs--page .MuiButton-root::after { bottom: 0; }
+
+.mc-tabs .MuiButton-root {
+  position: relative;
+  flex-shrink: 0;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--tg-text-muted);
+  background: transparent;
+  white-space: nowrap;
+}
+
+.mc-tabs .MuiButton-root::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+  transition: background 0.15s var(--tg-ease);
+}
+
+.mc-tabs .MuiButton-root:hover { color: var(--tg-text); background: var(--tg-surface-muted); }
+
+.mc-tabs .MuiButton-root[aria-pressed='true'] { color: var(--tg-primary); }
+.mc-tabs .MuiButton-root[aria-pressed='true']::after { background: var(--tg-primary); }
+
+.mc-tabs .MuiButton-root.Mui-disabled { color: var(--tg-text-faint); }
+.mc-tabs .MuiButton-startIcon { margin-right: 6px; }
+
+.mc-map {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: max(540px, calc(100dvh - 520px));
+}
+
+@media (max-width: 1024px) {
+  .mc-map { height: 520px; }
+}
+
+.mc-map-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 10px 20px;
+  border-top: 1px solid var(--tg-border);
+  background: var(--tg-surface-muted);
+}
+
+.mc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 0.74rem;
+  color: var(--tg-text-secondary);
+}
+
+.mc-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mc-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--tg-border-strong);
+}
+
+.mc-legend-line {
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: #2563eb;
+}
+
+.mc-map-options {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mc-map-options .MuiOutlinedInput-root { background: var(--tg-surface); }
+
+/* ── Map overlays (OpenStreetMapView) ─────────────────────────────────────── */
+.mc-overlay {
+  position: absolute;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--tg-radius-md);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.4;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--tg-border);
+  box-shadow: var(--tg-shadow-md);
+  color: var(--tg-text);
+  backdrop-filter: blur(6px);
+}
+
+.mc-overlay--live { color: var(--tg-primary); }
+.mc-overlay--warning { color: #8a5a00; background: rgba(253, 246, 231, 0.97); border-color: var(--tg-warning-border); }
+.mc-overlay--dark { color: #f8fafc; background: rgba(15, 29, 46, 0.86); border-color: transparent; }
+.mc-overlay--info {
+  display: block;
+  font-weight: 500;
+  color: var(--tg-text-secondary);
+  max-width: 420px;
+}
+
+.mc-fullscreen.MuiIconButton-root {
+  position: absolute;
+  right: 10px;
+  top: 92px;
+  z-index: 1000;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  box-shadow: var(--tg-shadow-md);
+  color: var(--tg-text-secondary);
+}
+
+.mc-fullscreen.MuiIconButton-root:hover {
+  background: var(--tg-surface-muted);
+  color: var(--tg-text);
+}

@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  IconButton,
   MenuItem,
   Stack,
   Table,
@@ -13,10 +14,22 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { RefreshOutlined } from '@mui/icons-material'
+import {
+  CategoryOutlined,
+  ChevronLeft,
+  ChevronRight,
+  ErrorOutlined,
+  NotificationsActiveOutlined,
+  RefreshOutlined,
+  SearchOutlined,
+  WatchOutlined,
+} from '@mui/icons-material'
 import { useApiData } from '../../hooks/useApiData'
 import { getAccessToken, listAlerts, listDevices } from '../../services/api'
 import StatisticsSectionNav from '../../components/layout/StatisticsSectionNav'
+import PageHeader from '../../components/common/PageHeader'
+import { alertStatusTone, filterGridSx, monoSx, severityTone } from '../alerts/alertUi'
+import { EmptyState, KpiGrid, KpiTile, SectionCard, StatusBadge, TableScroll } from '../alerts/ui'
 
 // 4.1 ③ Select the alarm type: supports All, Offline, SOS alarm, Geofence, Vibration alarm, Sedentary Reminder, fall in alarm, low battery alarm
 const alarmTypes = [
@@ -151,249 +164,285 @@ export default function AlarmStatisticsPage() {
   }
 
   const field = {
-    minWidth: 160,
-    flex: '1 1 160px',
-    '& .MuiOutlinedInput-root': { borderRadius: 0, bgcolor: '#fff', font: '14px Arial, sans-serif' },
+    minWidth: 0,
+    '& .MuiOutlinedInput-root': { bgcolor: 'var(--tg-surface)' },
   }
 
   const menuProps = {
     slotProps: {
       paper: {
         sx: {
-          borderRadius: 0,
-          '& .MuiMenuItem-root': { font: '14px Arial, sans-serif', minHeight: 36 },
-          '& .MuiMenuItem-root.Mui-selected, & .MuiMenuItem-root.Mui-selected:hover, & .MuiMenuItem-root.Mui-selected.Mui-focusVisible': {
-            bgcolor: '#d9f0ff',
-            color: '#123047',
-          },
+          '& .MuiMenuItem-root': { fontSize: 14, minHeight: 36 },
         },
       },
     },
   }
 
   const cell = {
-    border: '1px solid #e3e3e3',
-    height: 39,
+    py: 1.25,
     px: 2,
-    py: 1,
-    color: '#475569',
-    font: '14px Arial, sans-serif',
+    fontSize: 13,
+    color: 'var(--tg-text-secondary)',
     whiteSpace: 'nowrap',
   }
 
+  // Presentation-only summaries derived from the already filtered rows.
+  const summary = useMemo(() => {
+    const devicesHit = new Set(rows.map(({ alert, device }) => device?.imei ?? alert.imei ?? alert.device_id ?? alert.id))
+    const open = rows.filter(({ alert }) => !['resolved', 'acknowledged'].includes((alert.status || 'Resolved').toLowerCase())).length
+    const byType = alarmTypes
+      .filter(value => value !== 'All')
+      .map(label => ({ label, count: rows.filter(({ alert }) => matchesType(alert.type, alert.message, label)).length }))
+      .filter(item => item.count > 0)
+      .sort((a, b) => b.count - a.count)
+    return { devices: devicesHit.size, open, byType }
+  }, [rows])
+  const maxTypeCount = Math.max(1, ...summary.byType.map(item => item.count))
+
   return (
-    <Stack spacing={0} sx={{ bgcolor: '#fff', minHeight: 'calc(100vh - 180px)', minWidth: 0, p: 2 }}>
-      {/* Statistics Section Tabs */}
-      <StatisticsSectionNav />
-
-      {/* 4.1 Alarm statistics Header & Filter Controls */}
-      <Box sx={{ mb: 1 }}>
-        <Typography variant="h5" sx={{ fontWeight: 700, color: '#0f172a', mb: 0.5 }}>
-          Alarm Statistics
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Analyze security alarms, fall detection, SOS alerts, and boundary events across managed accounts.
-        </Typography>
-      </Box>
-
-      <Box
-        component="form"
-        onSubmit={handleLookup}
-        sx={{
-          display: 'flex',
-          gap: 1,
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          bgcolor: '#f8fafc',
-          p: 2,
-          border: '1px solid #e2e8f0',
-          borderLeft: '4px solid #0284c7',
-          borderRadius: 1,
-          mb: 2,
-        }}
+    <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+      <PageHeader
+        eyebrow="Statistical management"
+        icon={<NotificationsActiveOutlined />}
+        title="Alarm Statistics"
+        subtitle="Analyze security alarms, fall detection, SOS alerts, and boundary events across managed accounts."
+        actions={
+          <Button variant="outlined" color="inherit" startIcon={<RefreshOutlined />} onClick={reload} disabled={loading}>
+            Refresh
+          </Button>
+        }
       >
-        {/* ① Select time period */}
-        <TextField
-          type="date"
-          size="small"
-          label="Start Time"
-          focused
-          value={start}
-          onChange={event => setStart(event.target.value)}
-          slotProps={{ htmlInput: { 'aria-label': 'Start date' } }}
-          sx={field}
-        />
-        <TextField
-          type="date"
-          size="small"
-          label="End Time"
-          focused
-          value={end}
-          onChange={event => setEnd(event.target.value)}
-          slotProps={{ htmlInput: { 'aria-label': 'End date', min: start } }}
-          sx={field}
-        />
+        <StatisticsSectionNav />
+      </PageHeader>
 
-        {/* ② Select the sub-distributor or end-user under management */}
-        <TextField
-          select
-          size="small"
-          value={account}
-          onChange={event => setAccount(event.target.value)}
-          slotProps={{
-            select: {
-              displayEmpty: true,
-              inputProps: { 'aria-label': 'Sub-distributor or end-user' },
-              MenuProps: menuProps,
-            },
-          }}
-          sx={{ ...field, minWidth: 210 }}
-        >
-          <MenuItem value="">Sub-distributor / End-user: All</MenuItem>
-          {accounts.map(value => (
-            <MenuItem key={value} value={value}>
-              {value}
-            </MenuItem>
-          ))}
-        </TextField>
+      {/* 4.1 Filter controls */}
+      <SectionCard title="Filters" subtitle="Choose a period, account, alarm type or IMEI, then run Lookup.">
+        <Box component="form" onSubmit={handleLookup} sx={{ p: 2.5 }}>
+          <Box sx={filterGridSx}>
+            {/* ① Select time period */}
+            <TextField
+              type="date"
+              size="small"
+              label="Start time"
+              value={start}
+              onChange={event => setStart(event.target.value)}
+              slotProps={{ htmlInput: { 'aria-label': 'Start date' }, inputLabel: { shrink: true } }}
+              sx={field}
+            />
+            <TextField
+              type="date"
+              size="small"
+              label="End time"
+              value={end}
+              onChange={event => setEnd(event.target.value)}
+              slotProps={{ htmlInput: { 'aria-label': 'End date', min: start }, inputLabel: { shrink: true } }}
+              sx={field}
+            />
 
-        {/* Scope selector */}
-        <TextField
-          select
-          size="small"
-          value={scope}
-          onChange={event => setScope(event.target.value)}
-          slotProps={{ select: { inputProps: { 'aria-label': 'Management Scope' }, MenuProps: menuProps } }}
-          sx={{ ...field, minWidth: 170 }}
-        >
-          {['Only self', 'Include subcompany'].map(value => (
-            <MenuItem key={value} value={value}>
-              {value}
-            </MenuItem>
-          ))}
-        </TextField>
+            {/* ② Select the sub-distributor or end-user under management */}
+            <TextField
+              select
+              size="small"
+              label="Account"
+              value={account}
+              onChange={event => setAccount(event.target.value)}
+              slotProps={{
+                inputLabel: { shrink: true },
+                select: {
+                  displayEmpty: true,
+                  inputProps: { 'aria-label': 'Sub-distributor or end-user' },
+                  MenuProps: menuProps,
+                },
+              }}
+              sx={field}
+            >
+              <MenuItem value="">Sub-distributor / End-user: All</MenuItem>
+              {accounts.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
 
-        {/* ③ Select the alarm type */}
-        <TextField
-          select
-          size="small"
-          value={type}
-          onChange={event => setType(event.target.value)}
-          slotProps={{ select: { inputProps: { 'aria-label': 'Alarm type' }, MenuProps: menuProps } }}
-          sx={{ ...field, minWidth: 180 }}
-        >
-          {alarmTypes.map(value => (
-            <MenuItem key={value} value={value}>
-              {value}
-            </MenuItem>
-          ))}
-        </TextField>
+            {/* Scope selector */}
+            <TextField
+              select
+              size="small"
+              label="Scope"
+              value={scope}
+              onChange={event => setScope(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, select: { inputProps: { 'aria-label': 'Management Scope' }, MenuProps: menuProps } }}
+              sx={field}
+            >
+              {['Only self', 'Include subcompany'].map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
 
-        {/* ④ Input the IMEI number */}
-        <TextField
-          size="small"
-          placeholder="Input IMEI number"
-          value={imei}
-          onChange={event => setImei(event.target.value)}
-          slotProps={{ htmlInput: { 'aria-label': 'IMEI number' } }}
-          sx={field}
-        />
+            {/* ③ Select the alarm type */}
+            <TextField
+              select
+              size="small"
+              label="Alarm type"
+              value={type}
+              onChange={event => setType(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, select: { inputProps: { 'aria-label': 'Alarm type' }, MenuProps: menuProps } }}
+              sx={field}
+            >
+              {alarmTypes.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
 
-        {/* ⑤ Click "Lookup" */}
-        <Button
-          type="submit"
-          variant="contained"
-          disabled={loading}
-          sx={{ bgcolor: '#0284c7', borderRadius: 0.5, height: 40, px: 3, fontWeight: 600, textTransform: 'none' }}
-        >
-          Lookup
-        </Button>
-      </Box>
+            {/* ④ Input the IMEI number */}
+            <TextField
+              size="small"
+              label="IMEI"
+              placeholder="Input IMEI number"
+              value={imei}
+              onChange={event => setImei(event.target.value)}
+              slotProps={{ htmlInput: { 'aria-label': 'IMEI number' }, inputLabel: { shrink: true } }}
+              sx={{ ...field, '& input': { fontFamily: 'var(--tg-font-mono)' } }}
+            />
+          </Box>
 
-      {(validationError || error) && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {validationError || error}
-        </Alert>
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 2 }}>
+            {/* ⑤ Click "Lookup" */}
+            <Button type="submit" variant="contained" disabled={loading} startIcon={<SearchOutlined />} sx={{ minWidth: 120 }}>
+              Lookup
+            </Button>
+          </Box>
+        </Box>
+      </SectionCard>
+
+      {(validationError || error) && <Alert severity="error">{validationError || error}</Alert>}
+
+      <KpiGrid>
+        <KpiTile label="Matching alarms" value={rows.length} icon={<NotificationsActiveOutlined />} tone="primary" hint={`${filters.start} to ${filters.end}`} />
+        <KpiTile label="Devices affected" value={summary.devices} icon={<WatchOutlined />} tone="neutral" hint="Distinct devices" />
+        <KpiTile label="Unresolved" value={summary.open} icon={<ErrorOutlined />} tone="danger" hint="Not acknowledged or resolved" />
+        <KpiTile label="Alarm type" value={<Box component="span" sx={{ fontSize: '1.15rem' }}>{filters.type}</Box>} icon={<CategoryOutlined />} tone="warning" hint={filters.scope} />
+      </KpiGrid>
+
+      {summary.byType.length > 0 && (
+        <SectionCard title="Alarms by type" subtitle="Distribution of the alarms matching the current filters">
+          <Stack spacing={1.25} sx={{ p: 2.5 }}>
+            {summary.byType.map(item => (
+              <Box key={item.label} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr auto', sm: '180px 1fr 48px' }, alignItems: 'center', gap: { xs: 0.5, sm: 2 } }}>
+                <Typography sx={{ fontSize: 13, fontWeight: 500, color: 'var(--tg-text-secondary)' }}>{item.label}</Typography>
+                <Box sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' }, gridRow: { xs: 2, sm: 'auto' }, height: 8, borderRadius: 4, bgcolor: 'var(--tg-surface-sunken)', overflow: 'hidden' }}>
+                  <Box sx={{ width: `${(item.count / maxTypeCount) * 100}%`, height: '100%', borderRadius: 4, bgcolor: 'var(--tg-primary)' }} />
+                </Box>
+                <Typography sx={{ fontSize: 13, fontWeight: 600, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--tg-text)' }}>{item.count}</Typography>
+              </Box>
+            ))}
+          </Stack>
+        </SectionCard>
       )}
 
       {/* ⑥ Showing up all the alarms as selected */}
-      <Box sx={{ overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 1, minHeight: 'max(360px, calc(100dvh - 420px))' }}>
-        <Table sx={{ minWidth: 1200 }}>
-          <TableHead>
-            <TableRow>
-              {[
-                'Device Name',
-                'Device Model',
-                'IMEI',
-                'Belongs Company / Account',
-                'Alarm Type',
-                'Exception Time',
-                'Location Time',
-                'State',
-              ].map(label => (
-                <TableCell key={label} sx={{ ...cell, bgcolor: '#f8fafc', fontWeight: 700, position: 'sticky', top: 0, zIndex: 1 }}>
-                  {label}
-                </TableCell>
-              ))}
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(({ alert, device }) => (
-              <TableRow key={alert.id} hover>
-                <TableCell sx={cell}>{device?.device_name ?? device?.serial_number ?? alert.device_name ?? '-'}</TableCell>
-                <TableCell sx={cell}>{device?.device_model ?? alert.device_model ?? 'C05 Watch'}</TableCell>
-                <TableCell sx={{ ...cell, fontFamily: 'monospace', fontWeight: 600 }}>{device?.imei ?? alert.imei ?? '-'}</TableCell>
-                <TableCell sx={cell}>{device?.company ?? (alert as any).company ?? 'TrackGuard 360'}</TableCell>
-                <TableCell sx={{ ...cell, fontWeight: 600, color: '#dc2626' }}>{alert.message || alert.type}</TableCell>
-                <TableCell sx={cell}>{displayTime(alert.created_at)}</TableCell>
-                <TableCell sx={cell}>{displayTime(alert.location_time)}</TableCell>
-                <TableCell sx={cell}>{alert.status || 'Resolved'}</TableCell>
-              </TableRow>
-            ))}
-            {!rows.length && (
+      <SectionCard title="Alarm records" subtitle={`Total ${rows.length} Alarms`}>
+        <TableScroll sx={{ maxHeight: 'max(360px, calc(100dvh - 420px))', overflowY: 'auto' }}>
+          <Table stickyHeader sx={{ minWidth: 1200 }}>
+            <TableHead>
               <TableRow>
-                <TableCell colSpan={8} sx={{ ...cell, textAlign: 'center', color: '#94a3b8', py: 4 }}>
-                  {loading ? 'Loading...' : 'No matching alarms found for selected parameters.'}
-                </TableCell>
+                {[
+                  'Device Name',
+                  'Device Model',
+                  'IMEI',
+                  'Belongs Company / Account',
+                  'Alarm Type',
+                  'Exception Time',
+                  'Location Time',
+                  'State',
+                ].map(label => (
+                  <TableCell key={label} sx={{ whiteSpace: 'nowrap' }}>
+                    {label}
+                  </TableCell>
+                ))}
               </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Box>
+            </TableHead>
+            <TableBody>
+              {rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(({ alert, device }) => (
+                <TableRow key={alert.id} hover>
+                  <TableCell sx={{ ...cell, fontWeight: 600, color: 'var(--tg-text)' }}>{device?.device_name ?? device?.serial_number ?? alert.device_name ?? '-'}</TableCell>
+                  <TableCell sx={cell}>{device?.device_model ?? alert.device_model ?? 'C05 Watch'}</TableCell>
+                  <TableCell sx={{ ...cell, ...monoSx }}>{device?.imei ?? alert.imei ?? '-'}</TableCell>
+                  <TableCell sx={cell}>{device?.company ?? (alert as any).company ?? 'TrackGuard 360'}</TableCell>
+                  <TableCell sx={cell}>
+                    <StatusBadge tone={severityTone(alert.severity || 'high')}>{alert.message || alert.type}</StatusBadge>
+                  </TableCell>
+                  <TableCell sx={{ ...cell, fontVariantNumeric: 'tabular-nums' }}>{displayTime(alert.created_at)}</TableCell>
+                  <TableCell sx={{ ...cell, fontVariantNumeric: 'tabular-nums' }}>{displayTime(alert.location_time)}</TableCell>
+                  <TableCell sx={cell}>
+                    <StatusBadge tone={alertStatusTone(alert.status || 'Resolved')}>{alert.status || 'Resolved'}</StatusBadge>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!rows.length && (
+                <TableRow>
+                  <TableCell colSpan={8} sx={{ borderBottom: 0 }}>
+                    {loading ? (
+                      <EmptyState title="Loading..." />
+                    ) : (
+                      <EmptyState icon={<SearchOutlined />} title="No alarms found" text="No matching alarms found for selected parameters." />
+                    )}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableScroll>
 
-      {/* Pagination Footer */}
-      <Box sx={{ border: '1px solid #e2e8f0', borderTop: 0, display: 'flex', alignItems: 'center', gap: 1.5, p: 1.2, bgcolor: '#f8fafc', flexWrap: 'wrap' }}>
-        <Button aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} sx={{ minWidth: 28, p: 0.3 }}>
-          {'<'}
-        </Button>
-        <Box sx={{ bgcolor: '#0284c7', color: '#fff', px: 1.5, py: 0.3, borderRadius: 0.5, fontWeight: 700, fontSize: 13 }}>
-          {currentPage + 1} / {pages}
-        </Box>
-        <Button aria-label="Next page" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)} sx={{ minWidth: 28, p: 0.3 }}>
-          {'>'}
-        </Button>
-        <Button aria-label="Refresh alarms" onClick={reload} disabled={loading} sx={{ minWidth: 28, color: '#475569' }}>
-          <RefreshOutlined sx={{ fontSize: 18 }} />
-        </Button>
-        <Typography sx={{ fontSize: 13, color: '#475569', fontWeight: 500 }}>Total {rows.length} Alarms</Typography>
-        <TextField
-          select
-          size="small"
-          value={pageSize}
-          onChange={event => {
-            setPageSize(Number(event.target.value))
-            setPage(0)
+        {/* Pagination footer */}
+        <Box
+          sx={{
+            borderTop: '1px solid var(--tg-border)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            px: 2,
+            py: 1.25,
+            bgcolor: 'var(--tg-surface-muted)',
+            flexWrap: 'wrap',
           }}
-          slotProps={{ select: { inputProps: { 'aria-label': 'Rows per page' } } }}
-          sx={{ ml: 'auto', '& .MuiOutlinedInput-root': { borderRadius: 1 }, '& .MuiSelect-select': { py: 0.4, fontSize: 12 } }}
         >
-          {[12, 20, 50, 100].map(value => (
-            <MenuItem key={value} value={value}>
-              {value} Rows/Page
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
+          <Typography sx={{ fontSize: 13, color: 'var(--tg-text-muted)', fontWeight: 500, mr: 'auto' }}>Total {rows.length} Alarms</Typography>
+          <TextField
+            select
+            size="small"
+            value={pageSize}
+            onChange={event => {
+              setPageSize(Number(event.target.value))
+              setPage(0)
+            }}
+            slotProps={{ select: { inputProps: { 'aria-label': 'Rows per page' } } }}
+            sx={{ '& .MuiSelect-select': { py: 0.5, fontSize: 13 } }}
+          >
+            {[12, 20, 50, 100].map(value => (
+              <MenuItem key={value} value={value}>
+                {value} Rows/Page
+              </MenuItem>
+            ))}
+          </TextField>
+          <IconButton size="small" aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+            <ChevronLeft fontSize="small" />
+          </IconButton>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--tg-text)', fontVariantNumeric: 'tabular-nums', minWidth: 48, textAlign: 'center' }}>
+            {currentPage + 1} / {pages}
+          </Typography>
+          <IconButton size="small" aria-label="Next page" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>
+            <ChevronRight fontSize="small" />
+          </IconButton>
+          <IconButton size="small" aria-label="Refresh alarms" onClick={reload} disabled={loading}>
+            <RefreshOutlined fontSize="small" />
+          </IconButton>
+        </Box>
+      </SectionCard>
     </Stack>
   )
 }

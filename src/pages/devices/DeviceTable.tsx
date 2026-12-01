@@ -11,6 +11,7 @@ import {
   DialogTitle,
   FormControl,
   FormControlLabel,
+  IconButton,
   InputLabel,
   Menu,
   MenuItem,
@@ -18,7 +19,6 @@ import {
   RadioGroup,
   Select,
   Slider,
-  Stack,
   Table,
   TableBody,
   TableCell,
@@ -41,8 +41,11 @@ import {
   ViewWeekOutlined,
   ArrowBackIosNewOutlined,
   ArrowForwardIosOutlined,
+  SearchOffOutlined,
 } from '@mui/icons-material'
 import type { Device } from '../../services/api'
+import { statusClassName, statusLabel } from './deviceStatus'
+import './devices.css'
 
 const columns: { label: string; value: (device: Device) => string | number }[] = [
   { label: 'Device Name', value: d => d.device_name || d.serial_number || 'N/A' },
@@ -138,17 +141,11 @@ export default function DeviceTable({
   
   // Cell styling without truncation so all text is completely readable
   const cell = {
-    py: 1.1,
-    px: 1.8,
-    border: '1px solid #e3e3e3',
     whiteSpace: 'nowrap',
-    font: '14px Arial, sans-serif',
-    color: '#334155',
     overflow: 'visible',
     textOverflow: 'clip',
   }
-  const fixed = { position: 'sticky', bgcolor: '#fff', zIndex: 2 } as const
-  const action = { minWidth: 0, px: 0.9, py: 0.4, borderRadius: 0.5, font: '12px Arial, sans-serif', color: '#fff', textTransform: 'none', fontWeight: 600 }
+  const action = { minWidth: 0, px: 1.25, py: 0.35, fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }
   const visibleColumns = health ? columns.filter(column => column.label !== 'Person ID') : columns
 
   // Calculate dynamic column widths based on the horizontal slider
@@ -188,6 +185,18 @@ export default function DeviceTable({
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollBy({ left: amount, behavior: 'smooth' })
     }
+  }
+
+  const renderCellValue = (column: (typeof columns)[number], device: Device) => {
+    const { label } = column
+    const value = column.value(device)
+    if (label === 'Status') {
+      return <span className={statusClassName(device.status)}>{statusLabel(String(value))}</span>
+    }
+    if (label === 'Device Name') return <span className="dv-strong">{value}</span>
+    if (label === 'Device SIM') return value === 'N/A' ? <span className="dv-muted">{value}</span> : <span className="dv-mono">{value}</span>
+    if (value === 'N/A' || value === 'Unassigned') return <span className="dv-muted">{value}</span>
+    return value
   }
 
   // Open Edit modal
@@ -239,34 +248,28 @@ export default function DeviceTable({
     setCmdFeedback(`Command ${cmdType} with parameter "${cmdParam}" sent successfully to IMEI ${cmdDevice?.imei || cmdDevice?.serial_number}! (Hardware status: ACK)`)
   }
 
+  const presets: Array<[number, string]> = [
+    [100, 'Compact'],
+    [135, 'Standard'],
+    [175, 'Spacious'],
+    [210, 'Extra wide'],
+  ]
+
   return (
     <>
       {successNotice && (
-        <Alert severity="success" onClose={() => setSuccessNotice('')} sx={{ mb: 1.5, borderRadius: 1 }}>
-          {successNotice}
-        </Alert>
+        <Box sx={{ px: 2.5, pt: 2 }}>
+          <Alert severity="success" onClose={() => setSuccessNotice('')}>
+            {successNotice}
+          </Alert>
+        </Box>
       )}
 
       {/* Horizontal Slider & Panel Size Controls */}
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 2,
-          p: 1.2,
-          mb: 1.5,
-          bgcolor: '#f8fafc',
-          border: '1px solid #cbd5e1',
-          borderRadius: 1.5,
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 280 }}>
-          <ViewWeekOutlined sx={{ fontSize: 20, color: '#0284c7' }} />
-          <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-            Panel Size & Column Width:
-          </Typography>
+      <Box className="dv-density">
+        <Box className="dv-density-group" sx={{ minWidth: { sm: 280 } }}>
+          <ViewWeekOutlined sx={{ fontSize: 18, color: 'text.secondary' }} />
+          <span className="dv-density-label">Panel Size &amp; Column Width</span>
           <Slider
             size="small"
             value={tableScale}
@@ -274,107 +277,50 @@ export default function DeviceTable({
             max={220}
             step={5}
             onChange={(_, val) => setTableScale(val as number)}
-            sx={{ width: 150, color: '#0284c7' }}
+            sx={{ width: 140 }}
             valueLabelDisplay="auto"
             valueLabelFormat={v => `${v}%`}
+            aria-label="Panel size and column width"
           />
-          <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#0284c7', minWidth: 46 }}>
-            {tableScale}%
-          </Typography>
+          <span className="dv-density-value">{tableScale}%</span>
         </Box>
 
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-          <Typography sx={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>Presets:</Typography>
-          <Button
-            size="small"
-            variant={tableScale === 100 ? 'contained' : 'outlined'}
-            onClick={() => setTableScale(100)}
-            sx={{ fontSize: 11, py: 0.2, px: 1, textTransform: 'none', borderRadius: 1 }}
-          >
-            Compact (100%)
-          </Button>
-          <Button
-            size="small"
-            variant={tableScale === 135 ? 'contained' : 'outlined'}
-            onClick={() => setTableScale(135)}
-            sx={{ fontSize: 11, py: 0.2, px: 1, textTransform: 'none', borderRadius: 1 }}
-          >
-            Standard (135%)
-          </Button>
-          <Button
-            size="small"
-            variant={tableScale === 175 ? 'contained' : 'outlined'}
-            onClick={() => setTableScale(175)}
-            sx={{ fontSize: 11, py: 0.2, px: 1, textTransform: 'none', borderRadius: 1 }}
-          >
-            Spacious (175%)
-          </Button>
-          <Button
-            size="small"
-            variant={tableScale === 210 ? 'contained' : 'outlined'}
-            onClick={() => setTableScale(210)}
-            sx={{ fontSize: 11, py: 0.2, px: 1, textTransform: 'none', borderRadius: 1 }}
-          >
-            Extra Wide (210%)
-          </Button>
-
-          <Box sx={{ height: 20, width: '1px', bgcolor: '#cbd5e1', mx: 0.5 }} />
+        <Box className="dv-density-group">
+          <span className="dv-density-label">Presets</span>
+          <Box className="dv-segmented" role="group" aria-label="Column width presets">
+            {presets.map(([value, label]) => (
+              <Button
+                key={value}
+                size="small"
+                aria-pressed={tableScale === value}
+                onClick={() => setTableScale(value)}
+                title={`${label} (${value}%)`}
+              >
+                {label}
+              </Button>
+            ))}
+          </Box>
 
           {/* Quick horizontal navigation buttons */}
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => scrollBy(-350)}
-            startIcon={<ArrowBackIosNewOutlined sx={{ fontSize: 11 }} />}
-            sx={{ fontSize: 11, py: 0.2, px: 1.2, textTransform: 'none', borderRadius: 1 }}
-          >
-            Scroll Left
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => scrollBy(350)}
-            endIcon={<ArrowForwardIosOutlined sx={{ fontSize: 11 }} />}
-            sx={{ fontSize: 11, py: 0.2, px: 1.2, textTransform: 'none', borderRadius: 1 }}
-          >
-            Scroll Right
-          </Button>
+          <Box sx={{ display: 'inline-flex', gap: 0.5 }}>
+            <IconButton size="small" aria-label="Scroll Left" title="Scroll Left" onClick={() => scrollBy(-350)} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              <ArrowBackIosNewOutlined sx={{ fontSize: 13 }} />
+            </IconButton>
+            <IconButton size="small" aria-label="Scroll Right" title="Scroll Right" onClick={() => scrollBy(350)} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              <ArrowForwardIosOutlined sx={{ fontSize: 13 }} />
+            </IconButton>
+          </Box>
         </Box>
       </Box>
 
-      {/* Main Table Scroll Container with enhanced horizontal scrollbar */}
-      <Box
-        ref={scrollContainerRef}
-        sx={{
-          overflowX: 'auto',
-          maxHeight: 560,
-          maxWidth: '100%',
-          bgcolor: '#fff',
-          border: '1px solid #e2e8f0',
-          borderRadius: 1,
-          '&::-webkit-scrollbar': {
-            height: 12,
-          },
-          '&::-webkit-scrollbar-track': {
-            background: '#f1f5f9',
-            borderRadius: 6,
-            border: '1px solid #e2e8f0',
-          },
-          '&::-webkit-scrollbar-thumb': {
-            background: '#94a3b8',
-            borderRadius: 6,
-            border: '2px solid #f1f5f9',
-            '&:hover': {
-              background: '#0284c7',
-            },
-          },
-        }}
-      >
+      {/* Main Table Scroll Container */}
+      <Box ref={scrollContainerRef} className="dv-table-scroll" sx={{ maxHeight: 600 }}>
         <Table
+          stickyHeader
+          className="dv-table"
           sx={{
             minWidth: totalMinWidth,
             tableLayout: 'fixed',
-            '& thead th': { bgcolor: '#f8fafc', height: 40, fontWeight: 700, color: '#475569' },
             '& td, & th': { whiteSpace: 'nowrap', overflow: 'visible', textOverflow: 'clip' },
           }}
         >
@@ -389,7 +335,7 @@ export default function DeviceTable({
           </colgroup>
           <TableHead>
             <TableRow>
-              <TableCell sx={{ ...cell, ...fixed, left: 0, width: 48, px: 0, textAlign: 'center' }}>
+              <TableCell className="dv-sticky" sx={{ ...cell, left: 0, width: 48, px: '0 !important', textAlign: 'center' }}>
                 <Checkbox
                   size="small"
                   checked={allSelected}
@@ -399,19 +345,13 @@ export default function DeviceTable({
                 />
               </TableCell>
               {health && (
-                <TableCell sx={{ ...cell, ...fixed, left: 48, width: personIdWidth, minWidth: personIdWidth }}>
+                <TableCell className="dv-sticky" sx={{ ...cell, left: 48, width: personIdWidth, minWidth: personIdWidth }}>
                   Person ID
                 </TableCell>
               )}
               <TableCell
-                sx={{
-                  ...cell,
-                  ...fixed,
-                  left: health ? 48 + personIdWidth : 48,
-                  width: imeiWidth,
-                  minWidth: imeiWidth,
-                  boxShadow: '2px 0 5px rgba(0,0,0,0.06)',
-                }}
+                className="dv-sticky dv-sticky--left-edge"
+                sx={{ ...cell, left: health ? 48 + personIdWidth : 48, width: imeiWidth, minWidth: imeiWidth }}
               >
                 IMEI
               </TableCell>
@@ -421,14 +361,8 @@ export default function DeviceTable({
                 </TableCell>
               ))}
               <TableCell
-                sx={{
-                  ...cell,
-                  ...fixed,
-                  right: 0,
-                  width: operationWidth,
-                  minWidth: operationWidth,
-                  boxShadow: '-2px 0 5px rgba(0,0,0,0.06)',
-                }}
+                className="dv-sticky dv-sticky--right-edge"
+                sx={{ ...cell, right: 0, width: operationWidth, minWidth: operationWidth, textAlign: 'right' }}
               >
                 Operation
               </TableCell>
@@ -436,8 +370,8 @@ export default function DeviceTable({
           </TableHead>
           <TableBody>
             {devices.map(device => (
-              <TableRow key={device.id} hover>
-                <TableCell sx={{ ...cell, ...fixed, left: 0, width: 48, px: 0, textAlign: 'center' }}>
+              <TableRow key={device.id} hover selected={selected.includes(device.id)}>
+                <TableCell className="dv-sticky" sx={{ ...cell, left: 0, width: 48, px: '0 !important', textAlign: 'center' }}>
                   <Checkbox
                     size="small"
                     checked={selected.includes(device.id)}
@@ -446,55 +380,46 @@ export default function DeviceTable({
                   />
                 </TableCell>
                 {health && (
-                  <TableCell sx={{ ...cell, ...fixed, left: 48, width: personIdWidth, minWidth: personIdWidth }}>
-                    {device.custody_person_id ?? 'Unassigned'}
+                  <TableCell className="dv-sticky" sx={{ ...cell, left: 48, width: personIdWidth, minWidth: personIdWidth }}>
+                    {device.custody_person_id ?? <span className="dv-muted">Unassigned</span>}
                   </TableCell>
                 )}
                 <TableCell
-                  sx={{
-                    ...cell,
-                    ...fixed,
-                    left: health ? 48 + personIdWidth : 48,
-                    width: imeiWidth,
-                    minWidth: imeiWidth,
-                    fontWeight: 700,
-                    fontFamily: 'monospace',
-                    color: '#0f172a',
-                    boxShadow: '2px 0 5px rgba(0,0,0,0.06)',
-                  }}
+                  className="dv-sticky dv-sticky--left-edge"
+                  sx={{ ...cell, left: health ? 48 + personIdWidth : 48, width: imeiWidth, minWidth: imeiWidth }}
                 >
-                  {device.imei ?? '-'}
+                  <span className="dv-mono">{device.imei ?? '-'}</span>
                 </TableCell>
                 {visibleColumns.map(column => (
                   <TableCell key={column.label} sx={{ ...cell, width: getColumnWidth(column.label) }}>
-                    {column.value(device)}
+                    {renderCellValue(column, device)}
                   </TableCell>
                 ))}
                 <TableCell
-                  sx={{
-                    ...cell,
-                    ...fixed,
-                    right: 0,
-                    width: operationWidth,
-                    minWidth: operationWidth,
-                    boxShadow: '-2px 0 5px rgba(0,0,0,0.06)',
-                  }}
+                  className="dv-sticky dv-sticky--right-edge"
+                  sx={{ ...cell, right: 0, width: operationWidth, minWidth: operationWidth }}
                 >
-                  <Box sx={{ display: 'flex', gap: 0.8, alignItems: 'center' }}>
+                  <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center', justifyContent: 'flex-end' }}>
                     {health ? (
                       <>
                         <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
                           onClick={() => onHealth?.(device)}
-                          startIcon={<FavoriteOutlined sx={{ fontSize: 13 }} />}
-                          sx={{ ...action, bgcolor: '#f59e0b', '&:hover': { bgcolor: '#d97706' } }}
+                          startIcon={<FavoriteOutlined sx={{ fontSize: 14 }} />}
+                          sx={action}
                         >
                           Health Data
                         </Button>
                         <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
                           component={Link}
                           to={`/admin/geofences?device=${device.id}`}
-                          startIcon={<LocationOnOutlined sx={{ fontSize: 13 }} />}
-                          sx={{ ...action, bgcolor: '#00998c', '&:hover': { bgcolor: '#007b70' } }}
+                          startIcon={<LocationOnOutlined sx={{ fontSize: 14 }} />}
+                          sx={action}
                         >
                           Geofence
                         </Button>
@@ -502,27 +427,35 @@ export default function DeviceTable({
                     ) : (
                       <>
                         <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
                           component={Link}
                           to={`/admin/location-history?device=${device.id}&tab=map`}
-                          startIcon={<LocationOnOutlined sx={{ fontSize: 13 }} />}
-                          sx={{ ...action, bgcolor: '#f59e0b', '&:hover': { bgcolor: '#d97706' } }}
+                          startIcon={<LocationOnOutlined sx={{ fontSize: 14 }} />}
+                          sx={action}
                         >
                           Tracking
                         </Button>
                         <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
                           component={Link}
                           to={`/admin/location-history?device=${device.id}`}
-                          startIcon={<PlayArrowOutlined sx={{ fontSize: 13 }} />}
-                          sx={{ ...action, bgcolor: '#00998c', '&:hover': { bgcolor: '#007b70' } }}
+                          startIcon={<PlayArrowOutlined sx={{ fontSize: 14 }} />}
+                          sx={action}
                         >
                           Playback
                         </Button>
                         <Button
+                          size="small"
+                          variant="contained"
                           aria-haspopup="menu"
                           aria-expanded={menu?.device.id === device.id}
                           onClick={event => setMenu({ anchor: event.currentTarget, device })}
-                          endIcon={<ExpandMore sx={{ fontSize: 13 }} />}
-                          sx={{ ...action, bgcolor: '#0284c7', '&:hover': { bgcolor: '#0369a1' } }}
+                          endIcon={<ExpandMore sx={{ fontSize: 14 }} />}
+                          sx={action}
                         >
                           More
                         </Button>
@@ -532,15 +465,15 @@ export default function DeviceTable({
                 </TableCell>
               </TableRow>
             ))}
-            {devices.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={19} sx={{ ...cell, textAlign: 'center', py: 4, color: '#94a3b8' }}>
-                  No matching devices found in inventory.
-                </TableCell>
-              </TableRow>
-            )}
           </TableBody>
         </Table>
+        {devices.length === 0 && (
+          <Box className="tg-empty">
+            <span className="tg-empty-icon"><SearchOffOutlined /></span>
+            <span className="tg-empty-title">No devices found</span>
+            <span className="tg-empty-text">No matching devices found in inventory.</span>
+          </Box>
+        )}
       </Box>
 
       {/* More Operations Menu */}
@@ -548,14 +481,14 @@ export default function DeviceTable({
         anchorEl={menu?.anchor}
         open={Boolean(menu)}
         onClose={() => setMenu(null)}
-        slotProps={{ paper: { sx: { borderRadius: 1.5, minWidth: 180, boxShadow: '0 4px 20px rgba(0,0,0,0.12)' } } }}
+        slotProps={{ paper: { sx: { minWidth: 210, '& .MuiMenuItem-root': { fontSize: 13.5, gap: 1.25, py: 1 }, '& .MuiSvgIcon-root': { fontSize: 18, color: 'text.secondary' } } } }}
       >
         <MenuItem onClick={() => menu && openEditModal(menu.device)}>
-          <EditOutlined sx={{ fontSize: 16, mr: 1, color: '#0284c7' }} />
+          <EditOutlined />
           Edit Device Info
         </MenuItem>
         <MenuItem onClick={() => menu && openPersonModal(menu.device)}>
-          <PersonOutlined sx={{ fontSize: 16, mr: 1, color: '#10b981' }} />
+          <PersonOutlined />
           Person Profile
         </MenuItem>
         <MenuItem
@@ -572,18 +505,18 @@ export default function DeviceTable({
         >
           {menu?.device.custody_person_id != null ? (
             <>
-              <LinkOffOutlined sx={{ fontSize: 16, mr: 1, color: '#ef4444' }} />
+              <LinkOffOutlined />
               Unbind Custody Person
             </>
           ) : (
             <>
-              <LinkOutlined sx={{ fontSize: 16, mr: 1, color: '#0284c7' }} />
+              <LinkOutlined />
               Bind Custody Person
             </>
           )}
         </MenuItem>
         <MenuItem onClick={() => menu && openCmdModal(menu.device)}>
-          <SendOutlined sx={{ fontSize: 16, mr: 1, color: '#8b5cf6' }} />
+          <SendOutlined />
           Device Instruction
         </MenuItem>
         <MenuItem
@@ -591,7 +524,7 @@ export default function DeviceTable({
           to={`/admin/health-data?device=${menu?.device.id ?? ''}`}
           onClick={() => setMenu(null)}
         >
-          <FavoriteOutlined sx={{ fontSize: 16, mr: 1, color: '#f59e0b' }} />
+          <FavoriteOutlined />
           Health Data
         </MenuItem>
         <MenuItem
@@ -600,16 +533,16 @@ export default function DeviceTable({
             onDeleteSingle?.(menu.device)
             setMenu(null)
           }}
-          sx={{ color: '#ef4444' }}
+          sx={{ color: 'error.main', '& .MuiSvgIcon-root': { color: 'error.main !important' } }}
         >
-          <DeleteOutlined sx={{ fontSize: 16, mr: 1, color: '#ef4444' }} />
+          <DeleteOutlined />
           Delete Device
         </MenuItem>
       </Menu>
 
       {/* Edit Device Info Dialog */}
       <Dialog open={Boolean(editDevice)} onClose={() => setEditDevice(null)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Edit Device Info</DialogTitle>
+        <DialogTitle>Edit Device Info</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <TextField
             label="Device Name"
@@ -654,7 +587,7 @@ export default function DeviceTable({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setEditDevice(null)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSaveEdit} sx={{ bgcolor: '#0284c7' }}>
+          <Button variant="contained" onClick={handleSaveEdit}>
             Save Changes
           </Button>
         </DialogActions>
@@ -662,7 +595,7 @@ export default function DeviceTable({
 
       {/* Person Profile / User Info Dialog */}
       <Dialog open={Boolean(personDevice)} onClose={() => setPersonDevice(null)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>User Information & Person Profile</DialogTitle>
+        <DialogTitle>User Information & Person Profile</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <TextField
             label="Full Name of Wearer"
@@ -671,16 +604,15 @@ export default function DeviceTable({
             fullWidth
             size="small"
           />
-          <Stack direction="row" spacing={2}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))' }, gap: 2 }}>
             <TextField
               label="Age"
               type="number"
               value={personAge}
               onChange={e => setPersonAge(e.target.value)}
               size="small"
-              sx={{ width: 120 }}
             />
-            <FormControl size="small" sx={{ width: 140 }}>
+            <FormControl size="small">
               <InputLabel>Gender</InputLabel>
               <Select value={personGender} label="Gender" onChange={e => setPersonGender(e.target.value)}>
                 <MenuItem value="Male">Male</MenuItem>
@@ -694,7 +626,6 @@ export default function DeviceTable({
               value={personHeight}
               onChange={e => setPersonHeight(e.target.value)}
               size="small"
-              sx={{ width: 130 }}
             />
             <TextField
               label="Weight (kg)"
@@ -702,9 +633,8 @@ export default function DeviceTable({
               value={personWeight}
               onChange={e => setPersonWeight(e.target.value)}
               size="small"
-              sx={{ width: 130 }}
             />
-          </Stack>
+          </Box>
           <TextField
             label="Home / Facility Address"
             multiline
@@ -717,7 +647,7 @@ export default function DeviceTable({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPersonDevice(null)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSavePerson} sx={{ bgcolor: '#0284c7' }}>
+          <Button variant="contained" onClick={handleSavePerson}>
             Save Profile
           </Button>
         </DialogActions>
@@ -725,15 +655,15 @@ export default function DeviceTable({
 
       {/* Device Instructions / Commands Dialog */}
       <Dialog open={Boolean(cmdDevice)} onClose={() => setCmdDevice(null)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Device Instructions / Commands</DialogTitle>
+        <DialogTitle>Device Instructions / Commands</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {cmdFeedback && (
-            <Alert severity="success" sx={{ fontSize: 13 }}>
+            <Alert severity="success">
               {cmdFeedback}
             </Alert>
           )}
-          <Typography variant="body2" sx={{ color: '#64748b' }}>
-            Target IMEI: <strong>{cmdDevice?.imei || cmdDevice?.serial_number}</strong> | Model:{' '}
+          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+            Target IMEI: <Box component="strong" className="dv-mono">{cmdDevice?.imei || cmdDevice?.serial_number}</Box> | Model:{' '}
             <strong>{cmdDevice?.device_model || 'C05 Watch'}</strong>
           </Typography>
           <FormControl fullWidth size="small">
@@ -763,7 +693,6 @@ export default function DeviceTable({
             variant="contained"
             onClick={handleSendCommand}
             startIcon={<SendOutlined />}
-            sx={{ bgcolor: '#0284c7' }}
           >
             Send Command
           </Button>

@@ -1,5 +1,8 @@
 import { useCallback, useState } from 'react'
-import { Alert, Box, Button, Stack, Switch, TextField } from '@mui/material'
+import { Alert, Box, Button, FormControlLabel, Stack, Switch, TextField } from '@mui/material'
+import { DeleteSweepOutlined, PlayArrowOutlined, SendOutlined, StopOutlined, TerminalOutlined } from '@mui/icons-material'
+import PageHeader from '../../components/common/PageHeader'
+import { SectionCard } from '../alerts/ui'
 import { useApiData } from '../../hooks/useApiData'
 import { getAccessToken, listDevices } from '../../services/api'
 
@@ -40,22 +43,52 @@ export default function SelfHelpIntegrationPage() {
   }
   const outputText = output.join('\n')
   const displayOutput = hexView ? Array.from(new TextEncoder().encode(outputText), byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ') : outputText
-  const field = { '& .MuiOutlinedInput-root': { bgcolor: '#fff', borderRadius: 0, font: '14px Arial, sans-serif' } }
-  return <Stack spacing={0} sx={{ bgcolor: '#fff', minWidth: 0, minHeight: 'calc(100vh - 180px)' }}>
-    <Alert severity="info" sx={{ borderRadius: 0 }}>
+  const mono = { '& input': { fontFamily: 'var(--tg-font-mono)' } }
+  return <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+    <PageHeader
+      eyebrow="Self-service"
+      icon={<TerminalOutlined />}
+      title="Self-help Integration"
+      subtitle="Validate a registered device IMEI and hexadecimal command payloads for device debugging."
+    />
+    <Alert severity="info">
       Device debugging and command sending require backend endpoints that are not available in the current API. This screen validates registered IMEIs and command format, but cannot start a remote session or send commands.
     </Alert>
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: .5, p: 2, bgcolor: '#f2f2f2', borderLeft: '4px solid #00998c' }}>
-      <Box component="label" sx={{ display: 'flex', alignItems: 'center', bgcolor: hexView ? '#00998c' : '#d5d5d5', color: '#fff', font: '14px Arial, sans-serif', pl: 1, mr: 1 }}>Hex View<Switch size="small" checked={hexView} onChange={event => setHexView(event.target.checked)} slotProps={{ input: { 'aria-label': 'Hex View' } }} /></Box>
-      <TextField size="small" placeholder="IMEI" value={imei} onChange={event => setImei(event.target.value)} slotProps={{ htmlInput: { 'aria-label': 'Device IMEI', inputMode: 'numeric', maxLength: 15 } }} sx={{ ...field, width: 182 }} />
-      <Button type="button" variant="contained" disabled={loading || Boolean(devicesError)} onClick={startDebug} sx={{ bgcolor: '#00998c', borderRadius: .3, height: 38 }}>Start Debug</Button>
-      <Button type="button" variant="outlined" disabled sx={{ bgcolor: '#fff', borderRadius: .3, height: 38, ml: 1.25 }}>End Debug</Button>
-      <TextField size="small" placeholder="send command, hex string only" value={command} onChange={event => setCommand(event.target.value)} slotProps={{ htmlInput: { 'aria-label': 'Hexadecimal command' } }} sx={{ ...field, width: { xs: '100%', sm: 400 } }} />
-      <Button type="button" variant="contained" onClick={send} sx={{ bgcolor: '#2196ff', borderRadius: .3, height: 38 }}>Send</Button>
-    </Box>
+
+    <SectionCard title="Debug session" subtitle="Start a session for a device, then send hex-encoded commands.">
+      <Box sx={{ p: 2.5, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 260px) minmax(0, 1fr)' }, alignItems: 'start' }}>
+        <Stack spacing={1.25}>
+          <TextField size="small" label="Device IMEI" placeholder="IMEI" value={imei} onChange={event => setImei(event.target.value)} slotProps={{ htmlInput: { 'aria-label': 'Device IMEI', inputMode: 'numeric', maxLength: 15 }, inputLabel: { shrink: true } }} sx={mono} fullWidth />
+          <Stack direction="row" spacing={1}>
+            <Button type="button" variant="contained" disabled={loading || Boolean(devicesError)} onClick={startDebug} startIcon={<PlayArrowOutlined />} sx={{ flex: 1 }}>Start Debug</Button>
+            <Button type="button" variant="outlined" color="inherit" disabled startIcon={<StopOutlined />} sx={{ flex: 1 }}>End Debug</Button>
+          </Stack>
+        </Stack>
+        <Stack spacing={1.25}>
+          <TextField size="small" label="Command" placeholder="send command, hex string only" value={command} onChange={event => setCommand(event.target.value)} slotProps={{ htmlInput: { 'aria-label': 'Hexadecimal command' }, inputLabel: { shrink: true } }} sx={mono} fullWidth />
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Button type="button" variant="contained" onClick={send} startIcon={<SendOutlined />} sx={{ minWidth: 120 }}>Send</Button>
+          </Box>
+        </Stack>
+      </Box>
+    </SectionCard>
+
     {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
     {devicesError && <Alert severity="error">{devicesError}</Alert>}
-    <Box sx={{ mt: 1.25, bgcolor: '#f2f2f2', borderLeft: '4px solid #00998c', p: 2, display: 'flex', alignItems: 'center', gap: .5, font: '14px Arial, sans-serif' }}>Output<Button type="button" onClick={() => { setOutput([]); setError('') }} sx={{ minWidth: 0, px: .5, py: .25, color: '#fff', bgcolor: '#ff5722', borderRadius: .2, font: '12px Arial, sans-serif', '&:hover': { bgcolor: '#e64a19' } }}>Clear</Button></Box>
-    <Box component="textarea" aria-label="Debug output" placeholder="No debug output yet." readOnly value={displayOutput} sx={{ mt: 1.25, width: '100%', minHeight: 'max(330px, calc(100dvh - 380px))', resize: 'vertical', border: '1px solid #e3e3e3', p: 1.5, bgcolor: '#fff', color: '#333', font: '14px monospace' }} />
+
+    <SectionCard
+      title="Output"
+      subtitle={`${output.length} ${output.length === 1 ? 'entry' : 'entries'}`}
+      actions={<>
+        <FormControlLabel
+          control={<Switch size="small" checked={hexView} onChange={event => setHexView(event.target.checked)} slotProps={{ input: { 'aria-label': 'Hex View' } }} />}
+          label="Hex View"
+          sx={{ mr: 0.5, '& .MuiFormControlLabel-label': { fontSize: 13, fontWeight: 500, color: 'var(--tg-text-secondary)' } }}
+        />
+        <Button type="button" size="small" color="inherit" variant="outlined" startIcon={<DeleteSweepOutlined />} onClick={() => { setOutput([]); setError('') }}>Clear</Button>
+      </>}
+    >
+      <Box component="textarea" aria-label="Debug output" placeholder="No debug output yet." readOnly value={displayOutput} sx={{ display: 'block', width: '100%', minHeight: 'max(330px, calc(100dvh - 520px))', resize: 'vertical', border: 0, outline: 0, p: 2.5, m: 0, bgcolor: '#0f1d2e', color: '#d6e2ef', font: '13px/1.6 var(--tg-font-mono)', '&::placeholder': { color: '#6b7a8c' } }} />
+    </SectionCard>
   </Stack>
 }

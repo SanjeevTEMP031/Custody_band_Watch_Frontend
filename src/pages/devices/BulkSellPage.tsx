@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { Alert, Box, Button, Stack } from '@mui/material'
+import { Alert, Box, Button, TextField } from '@mui/material'
+import { ArrowRightLeft } from 'lucide-react'
 import DeviceSectionNav from '../../components/layout/DeviceSectionNav'
+import PageHeader from '../../components/common/PageHeader'
+import './devices.css'
 
 export default function BulkSellPage() {
   const [company, setCompany] = useState('')
@@ -17,20 +20,40 @@ export default function BulkSellPage() {
     if (new Set(numbers).size !== numbers.length) { setError('Remove duplicate IMEI numbers.'); return }
     setNotice(`${numbers.length} devices selected for ${company.trim()}. Bulk Sell is not connected yet; no devices have been transferred.`)
   }
-  return <Stack spacing={2} sx={{ bgcolor: '#fff', p: 1.5, minHeight: 'calc(100vh - 180px)', color: '#222', fontFamily: 'Arial, sans-serif' }}>
-    <DeviceSectionNav />
-    <Stack component="form" spacing={2} onSubmit={submit}>
-      {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="info">{notice}</Alert>}
-      <Box sx={{ display: 'flex', alignItems: 'center', border: '1px solid #e3e3e3', minHeight: 39 }}>
-        <Box component="label" htmlFor="bulk-company" sx={{ width: 110, flexShrink: 0, bgcolor: '#fafafa', borderRight: '1px solid #e3e3e3', alignSelf: 'stretch', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>Company Name</Box>
-        <Box component="input" id="bulk-company" list="bulk-company-options" placeholder="Company Name" value={company} onChange={event => setCompany(event.target.value)} sx={{ flex: 1, minWidth: 0, border: 0, px: 1.25, minHeight: 37, font: '14px Arial, sans-serif' }} />
-        <datalist id="bulk-company-options" />
+  return <Box className="dv-page">
+    <PageHeader
+      eyebrow="Device management"
+      title="Bulk Sell"
+      subtitle="Transfer a batch of devices from the current company to another account."
+      icon={<ArrowRightLeft />}
+    >
+      <Box className="dv-section-nav"><DeviceSectionNav /></Box>
+    </PageHeader>
+
+    <Box className="tg-card">
+      <Box className="tg-card-header">
+        <Box>
+          <h2 className="tg-card-title">Transfer devices</h2>
+          <p className="tg-card-subtitle">Devices must belong to the current company and already be on the platform.</p>
+        </Box>
       </Box>
-      <Box sx={{ border: '1px solid #e3e3e3' }}>
-        <Box component="label" htmlFor="bulk-imeis" sx={{ display: 'block', p: 1.25, bgcolor: '#fafafa', borderBottom: '1px solid #e3e3e3', fontSize: 14 }}>Imei</Box>
-        <Box component="textarea" id="bulk-imeis" value={imeis} onChange={event => setImeis(event.target.value)} placeholder="Multiple lines are separated by line breaks, and must be the IMEI of the current company and on the platform" sx={{ display: 'block', width: '100%', height: 100, border: 0, p: 1.25, resize: 'vertical', font: '14px Arial, sans-serif' }} />
+      <Box className="tg-card-body">
+        <Box component="form" className="dv-form" onSubmit={submit}>
+          {error && <Alert severity="error">{error}</Alert>}{notice && <Alert severity="info">{notice}</Alert>}
+          <Box className="dv-field">
+            <Box component="label" htmlFor="bulk-company" className="dv-field-label">Company Name<span className="dv-field-hint">Destination account</span></Box>
+            <Box>
+              <TextField id="bulk-company" size="small" placeholder="Company Name" value={company} onChange={event => setCompany(event.target.value)} fullWidth slotProps={{ htmlInput: { list: 'bulk-company-options' } }} />
+              <datalist id="bulk-company-options" />
+            </Box>
+          </Box>
+          <Box className="dv-field">
+            <Box component="label" htmlFor="bulk-imeis" className="dv-field-label">Imei<span className="dv-field-hint">One per line</span></Box>
+            <TextField id="bulk-imeis" multiline minRows={5} value={imeis} onChange={event => setImeis(event.target.value)} placeholder="Multiple lines are separated by line breaks, and must be the IMEI of the current company and on the platform" fullWidth slotProps={{ htmlInput: { style: { fontFamily: 'var(--tg-font-mono)', fontSize: 13 } } }} />
+          </Box>
+          <Box className="dv-form-actions"><Button type="submit" variant="contained" sx={{ minWidth: 96 }}>OK</Button></Box>
+        </Box>
       </Box>
-      <Box sx={{ pl: { xs: 0, sm: '110px' } }}><Button type="submit" variant="contained" sx={{ bgcolor: '#00998c', borderRadius: .3, minWidth: 56 }}>OK</Button></Box>
-    </Stack>
-  </Stack>
+    </Box>
+  </Box>
 }

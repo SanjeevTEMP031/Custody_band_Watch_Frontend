@@ -7,9 +7,6 @@ import {
   AccordionSummary,
   Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   CircularProgress,
   MenuItem,
   Stack,
@@ -37,6 +34,7 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import ApiFeedback from '../../components/common/ApiFeedback'
+import PageHeader from '../../components/common/PageHeader'
 import { useApiData } from '../../hooks/useApiData'
 import { useRealtimeDevices } from '../../hooks/useRealtimeDevices'
 import { mergeDevicesWithFirestore, subscribeToFirestoreLocationHistory } from '../../lib/firebase'
@@ -75,6 +73,7 @@ import {
 import RouteTrackingMap from './RouteTrackingMap'
 import RouteMap from './RouteMap'
 import TripSummaryCard from './TripSummaryCard'
+import './locationHistory.css'
 
 /**
  * Normalizes backend Journey or Firestore TripRecord into a uniform TripRecord structure
@@ -470,6 +469,29 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
   useEffect(() => {
     refreshBackendJourneys()
   }, [refreshBackendJourneys])
+
+  // Keep journey status/history current while the page is open. Journeys are also started,
+  // completed or auto-completed elsewhere (Geofence page, backend arrival detection), which this
+  // page previously only picked up after a manual refresh.
+  useEffect(() => {
+    if (!selectedDeviceId) return
+    const timer = window.setInterval(() => void refreshBackendJourneys(), 15000)
+    const handleJourneyEvent = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail
+      const record = typeof detail === 'object' && detail !== null ? detail as Record<string, unknown> : {}
+      // Per-fix telemetry broadcasts are not status changes; the 15 s poll covers them.
+      if (String(record.type ?? record.event_type ?? '').toUpperCase() === 'JOURNEY_LIVE_UPDATE') return
+      const eventDevice = String(record.device_id ?? record.imei ?? '')
+      if (!eventDevice || eventDevice === String(selectedDeviceId)) void refreshBackendJourneys()
+    }
+    window.addEventListener('trackguard:journey-lifecycle', handleJourneyEvent)
+    window.addEventListener('trackguard:journey-live-alert', handleJourneyEvent)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('trackguard:journey-lifecycle', handleJourneyEvent)
+      window.removeEventListener('trackguard:journey-live-alert', handleJourneyEvent)
+    }
+  }, [refreshBackendJourneys, selectedDeviceId])
 
   // 2. Real-time Firestore trip/journey listener for live coordinates
   useEffect(() => {
@@ -1326,31 +1348,15 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
   }, [tableRoutes])
 
   return (
-    <Stack spacing={3}>
+    <Box className="lh-page">
       {/* Header & Controls Bar */}
-      <Box
-        sx={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 2,
-        }}
-      >
-        <Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <Route size={28} color="#2563eb" />
-            <Typography variant="h4" sx={{ fontWeight: 800, color: '#0f172a' }}>
-              Travel Distance & Route Tracking
-            </Typography>
-          </Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            Real-time GPS journey tracking, thick Leaflet route highlighting, point-by-point Haversine distance
-          </Typography>
-        </Box>
-
-        {/* Action Controls */}
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+      <PageHeader
+        eyebrow="Monitoring"
+        icon={<Route />}
+        title="Travel Distance & Route Tracking"
+        subtitle="Real-time GPS journey tracking, route playback and point-by-point Haversine distance."
+        actions={(
+        <>
           {/* Device Selector */}
           <TextField
             select
@@ -1363,7 +1369,7 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
               setParams({ device: val })
               setSelectedJourneyId('active_or_latest')
             }}
-            sx={{ minWidth: 230, bgcolor: 'background.paper', borderRadius: 1 }}
+            sx={{ minWidth: 220, bgcolor: 'background.paper' }}
             disabled={!devices.length}
           >
             {devices.map((device) => (
@@ -1381,12 +1387,12 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
             label="Journey History"
             value={selectedJourneyId}
             onChange={(event) => setSelectedJourneyId(event.target.value)}
-            sx={{ minWidth: 280, bgcolor: 'background.paper', borderRadius: 1 }}
+            sx={{ minWidth: 260, bgcolor: 'background.paper' }}
             disabled={!selectedDeviceId}
           >
             {activeJourney && (
-              <MenuItem value={activeJourney.id} sx={{ fontWeight: 700, color: '#16a34a' }}>
-                🟢 Active Journey (In Progress)
+              <MenuItem value={activeJourney.id} sx={{ fontWeight: 600, color: 'success.main' }}>
+                Active journey (in progress)
               </MenuItem>
             )}
             {allJourneyRoutes.length > 1 && (
@@ -1398,7 +1404,7 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
               {activeJourney ? 'Active Journey in Progress' : 'Latest Completed Journey'}
             </MenuItem>
             <MenuItem value="raw_telemetry">
-              📍 All Recorded Telemetry ({rawHistoryPoints.length} points)
+              All recorded telemetry ({rawHistoryPoints.length} points)
             </MenuItem>
             {allJourneyRoutes
               .filter((route) => route.id !== activeJourney?.id)
@@ -1455,7 +1461,6 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
               startIcon={isSubmittingJourney ? <CircularProgress size={16} color="inherit" /> : <Square size={16} />}
               onClick={handleEndJourney}
               disabled={isSubmittingJourney}
-              sx={{ fontWeight: 700, textTransform: 'none', px: 2.5 }}
             >
               End Journey
             </Button>
@@ -1467,7 +1472,6 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
               startIcon={isSubmittingJourney ? <CircularProgress size={16} color="inherit" /> : <Play size={16} />}
               onClick={handleStartJourney}
               disabled={isSubmittingJourney || !selectedDeviceId}
-              sx={{ fontWeight: 700, textTransform: 'none', px: 2.5 }}
             >
               Start Journey
             </Button>
@@ -1486,27 +1490,15 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
           >
             Refresh
           </Button>
-        </Box>
-      </Box>
+        </>
+        )}
+      />
 
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 1.5,
-          p: 1.5,
-          border: '1px solid #dbeafe',
-          borderRadius: 2,
-          bgcolor: '#f8fbff',
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mr: 0.5 }}>
-          <Clock size={17} color="#2563eb" />
-          <Typography variant="body2" sx={{ fontWeight: 700, color: '#1e3a8a' }}>
-            Playback time range
-          </Typography>
-        </Box>
+      <section className="tg-card lh-toolbar" aria-label="Playback time range filters">
+        <span className="lh-toolbar-label">
+          <Clock size={15} />
+          Playback time range
+        </span>
         <TextField
           size="small"
           type="datetime-local"
@@ -1565,37 +1557,38 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
         >
           Clear dates
         </Button>
-        <Typography variant="caption" color="text.secondary">
+        <span className="lh-toolbar-hint">
           Select a range, then apply it to the map and GPS points log.
-        </Typography>
-      </Box>
+        </span>
+      </section>
+      <Stack spacing={1} className="lh-feedback">
       {draftDateRangeInvalid && (
-        <Alert severity="warning" sx={{ mt: -2 }}>
+        <Alert severity="warning">
           The start date and time must be earlier than the end date and time.
         </Alert>
       )}
       {historyLoading && rawHistoryPoints.length === 0 && (
-        <Alert severity="info" sx={{ mt: -2 }}>
+        <Alert severity="info">
           Loading verified GPS history from Firestore and the API…
         </Alert>
       )}
       {!historyLoading && historyLoadError && rawHistoryPoints.length === 0 && (
-        <Alert severity="error" sx={{ mt: -2 }}>
+        <Alert severity="error">
           {historyLoadError}
         </Alert>
       )}
       {!historyLoading && !historyLoadError && rawHistoryPoints.length === 0 && selectedDeviceId && (
-        <Alert severity="info" sx={{ mt: -2 }}>
+        <Alert severity="info">
           No verified historical GPS points were returned for this device. A valid current position may still appear on the map.
         </Alert>
       )}
       {hasMoreHistory && (
-        <Alert severity="info" sx={{ mt: -2 }}>
+        <Alert severity="info">
           Showing latest {rawHistoryPoints.length} verified GPS fixes. Click &quot;Load Older Fixes&quot; in the map controls or table below to retrieve earlier route points.
         </Alert>
       )}
       {(selectedJourneyId === 'raw_telemetry' || selectedJourneyId.startsWith('telemetry:')) && (
-        <Alert severity="info" sx={{ mt: -2 }}>
+        <Alert severity="info">
           These are inferred history groups, not persistent journey IDs. Without a backend journey ID, groups use a configurable 10-minute inactivity boundary; displayed routes still break at GPS gaps.
         </Alert>
       )}
@@ -1603,7 +1596,7 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
         rawHistoryPoints.length > 0 &&
         tableDataWithDistance.length === 0 &&
       (appliedFromDateTime || appliedToDateTime) && (
-          <Alert severity="info" sx={{ mt: -2 }}>
+          <Alert severity="info">
             No GPS points fall within the selected date and time range.
           </Alert>
         )}
@@ -1629,18 +1622,21 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
           emptyMessage="No devices are currently registered in the platform."
         />
       )}
+      </Stack>
 
                   {isMultiRouteView ? (
-        <Card variant="outlined" sx={{ borderRadius: 2, bgcolor: '#f8fafc' }}>
-          <CardContent>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-              Comparing {displayedRoutes.length} {selectedJourneyId === 'raw_telemetry' ? 'inferred GPS groups' : 'trips'}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Each trip has its own color. The date range and GPS points log use the same selected period.
-            </Typography>
-          </CardContent>
-        </Card>
+        <section className="tg-card">
+          <header className="tg-card-header" style={{ borderBottom: 'none' }}>
+            <div>
+              <h2 className="tg-card-title">
+                Comparing {displayedRoutes.length} {selectedJourneyId === 'raw_telemetry' ? 'inferred GPS groups' : 'trips'}
+              </h2>
+              <p className="tg-card-subtitle">
+                Each trip has its own color. The date range and GPS points log use the same selected period.
+              </p>
+            </div>
+          </header>
+        </section>
            ) : (
         <TripSummaryCard
           trip={currentDisplayJourney}
@@ -1670,18 +1666,13 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
       )}
 
       {/* View Switcher: Interactive Journey Map vs Points Table */}
-      <Box sx={{ borderBottom: 1, borderColor: 'divider', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+      <Box className="tg-card lh-view-bar">
         <Tabs
           value={viewTab}
           onChange={(_, val) => setViewTab(val)}
-          sx={{
-            '& .MuiTab-root': {
-              fontWeight: 700,
-              fontSize: 14,
-              textTransform: 'none',
-              minHeight: 48,
-            },
-          }}
+          variant="scrollable"
+          scrollButtons="auto"
+          sx={{ minWidth: 0, maxWidth: '100%' }}
         >
           <Tab
             value="map"
@@ -1704,8 +1695,8 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
         </Tabs>
 
         {viewTab === 'map' && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.5 }}>
-            <Typography variant="caption" color="text.secondary">
+          <Box className="lh-view-actions">
+            <Typography variant="caption" className="lh-view-meta">
               {playbackIndex !== null && playbackPoint
                 ? `Point ${playbackIndex + 1}/${playbackPoints.length} · ${new Date(playbackPoint.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`
                 : `${playbackPoints.length} GPS fixes`}
@@ -1760,13 +1751,10 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
         )}
 
         {currentDisplayJourney?.status === 'in_progress' && (
-          <Chip
-            icon={<Radio size={14} className="animate-pulse" />}
-            label="Live Real-Time Journey Tracking Active"
-            color="success"
-            size="small"
-            sx={{ fontWeight: 600, mr: 1 }}
-          />
+          <span className="tg-status tg-status--online" style={{ gap: 6 }}>
+            <Radio size={12} className="animate-pulse" />
+            Live real-time journey tracking active
+          </span>
         )}
       </Box>
 
@@ -1777,10 +1765,9 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
             <Accordion
               disableGutters
               elevation={0}
+              className="tg-card"
               sx={{
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px !important',
-                bgcolor: '#f8fafc',
+                borderRadius: 'var(--tg-radius-lg) !important',
                 '&:before': { display: 'none' },
               }}
             >
@@ -1801,28 +1788,20 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
                 </Box>
               </AccordionSummary>
               <AccordionDetails sx={{ pt: 0 }}>
-                <Box sx={{ maxHeight: 160, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                <Box className="lh-route-chips">
                   {displayedRoutes
                     .filter((journey) => journey.points.length > 0)
                     .map((journey) => (
-                      <Chip
-                        key={journey.id}
-                        label={journey.label}
-                        size="small"
-                        sx={{
-                          bgcolor: `${journey.color}14`,
-                          color: journey.color,
-                          border: `1px solid ${journey.color}55`,
-                          '& .MuiChip-label': { fontWeight: 700 },
-                        }}
-                        icon={<Box component="span" sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: journey.color, ml: 1 }} />}
-                      />
+                      <span key={journey.id} className="lh-route-chip">
+                        <span className="lh-route-dot" style={{ background: journey.color }} />
+                        {journey.label}
+                      </span>
                     ))}
                 </Box>
               </AccordionDetails>
             </Accordion>
           )}
-          <Card elevation={0} sx={{ borderRadius: 2.5, border: '1px solid #cbd5e1', overflow: 'hidden' }}>
+          <section className="tg-card lh-map-card" aria-label="Interactive journey map">
             <RouteTrackingMap
               trip={currentDisplayJourney}
               points={selectedJourneyPoints}
@@ -1833,7 +1812,7 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
               height={580}
               autoFitOnUpdate={true}
             />
-          </Card>
+          </section>
         </>
       )}
       
@@ -1851,7 +1830,7 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
                 Planning with {plannerRoute.label}. Select a single journey to choose a different route.
               </Alert>
             )}
-            <Card elevation={0} sx={{ borderRadius: 2.5, border: '1px solid #cbd5e1', overflow: 'hidden' }}>
+            <section className="tg-card lh-map-card" aria-label="Route planner">
               <RouteMap
                 key={`${plannerRoute?.id ?? currentDisplayJourney?.id ?? selectedDeviceId}-${plannerPoints[0]?.timestamp}-${plannerPoints[plannerPoints.length - 1]?.timestamp}`}
                 initialFrom={`${plannerPoints[0].latitude.toFixed(5)}, ${plannerPoints[0].longitude.toFixed(5)}`}
@@ -1869,28 +1848,28 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
                 height={580}
                 autoLoadOnMount={false}
               />
-            </Card>
+            </section>
           </>
         )
       )}
 
       {/* TAB 3: DETAILED TELEMETRY TABLE */}
       {viewTab === 'table' && (
-        <Card elevation={0} sx={{ borderRadius: 2.5, border: '1px solid #e2e8f0' }}>
-          <CardContent sx={{ p: 0, overflowX: 'auto' }}>
-            <Table sx={{ minWidth: 800 }}>
-              <TableHead sx={{ bgcolor: '#f8fafc' }}>
+        <section className="tg-card" aria-label="GPS points log">
+          <div className="lh-table-scroll">
+            <Table size="small" sx={{ minWidth: 900 }}>
+              <TableHead>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Trip / Route</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Recorded Time</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Latitude</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Longitude</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Speed</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Heading</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Battery</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Point Leg</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Cumulative Distance</TableCell>
+                  <TableCell>#</TableCell>
+                  <TableCell>Trip / Route</TableCell>
+                  <TableCell>Recorded Time</TableCell>
+                  <TableCell>Latitude</TableCell>
+                  <TableCell>Longitude</TableCell>
+                  <TableCell>Speed</TableCell>
+                  <TableCell>Heading</TableCell>
+                  <TableCell>Battery</TableCell>
+                  <TableCell>Point Leg</TableCell>
+                  <TableCell>Cumulative Distance</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -1899,14 +1878,14 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
                     <TableRow
                       key={`${pt.tripId}-${pt.timestamp}-${pt.latitude}-${pt.longitude}`}
                       hover
-                      sx={{ bgcolor: pt.isTripStart ? '#f0fdf4' : pt.isTripEnd && pt.tripStatus === 'completed' ? '#fef2f2' : undefined }}
+                      className={pt.isTripStart ? 'lh-row-start' : pt.isTripEnd && pt.tripStatus === 'completed' ? 'lh-row-end' : undefined}
                     >
                       <TableCell>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
                           {pt.isTripStart ? (
-                            <Chip label="START" size="small" color="success" sx={{ fontSize: 10, height: 20, fontWeight: 700 }} />
+                            <span className="tg-status tg-status--success">Start</span>
                           ) : pt.isTripEnd && pt.tripStatus === 'completed' ? (
-                            <Chip label="END" size="small" color="error" sx={{ fontSize: 10, height: 20, fontWeight: 700 }} />
+                            <span className="tg-status tg-status--danger">End</span>
                           ) : (
                             <Typography variant="body2" color="text.secondary">{idx + 1}</Typography>
                           )}
@@ -1914,20 +1893,20 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
                       </TableCell>
                       <TableCell>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 140 }}>
-                          <Box component="span" sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: pt.tripColor, flexShrink: 0 }} />
+                          <span className="lh-route-dot" style={{ background: pt.tripColor }} />
                           <Typography variant="caption" noWrap title={pt.tripLabel}>{pt.tripLabel}</Typography>
                         </Box>
                       </TableCell>
-                      <TableCell>{pt.timestamp ? new Date(pt.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—'}</TableCell>
-                      <TableCell sx={{ fontFamily: 'monospace' }}>{pt.latitude.toFixed(6)}</TableCell>
-                      <TableCell sx={{ fontFamily: 'monospace' }}>{pt.longitude.toFixed(6)}</TableCell>
+                      <TableCell className="lh-mono" sx={{ whiteSpace: 'nowrap' }}>{pt.timestamp ? new Date(pt.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—'}</TableCell>
+                      <TableCell className="lh-mono">{pt.latitude.toFixed(6)}</TableCell>
+                      <TableCell className="lh-mono">{pt.longitude.toFixed(6)}</TableCell>
                       <TableCell>{pt.speed_kmh != null ? `${pt.speed_kmh} km/h` : '—'}</TableCell>
                       <TableCell>{pt.heading != null ? `${pt.heading}°` : '—'}</TableCell>
                       <TableCell>{pt.battery_pct != null ? `${pt.battery_pct}%` : '—'}</TableCell>
-                      <TableCell sx={{ color: pt.legDistanceKm > 0 ? '#2563eb' : 'text.secondary' }}>
+                      <TableCell className="lh-mono" sx={{ color: pt.legDistanceKm > 0 ? 'text.primary' : 'text.secondary' }}>
                         {pt.legDistanceKm >= 1 ? `${pt.legDistanceKm.toFixed(2)} km` : pt.legDistanceKm > 0 ? `${Math.round(pt.legDistanceKm * 1000)} m` : '—'}
                       </TableCell>
-                      <TableCell sx={{ fontWeight: 700, color: '#1d4ed8' }}>
+                      <TableCell className="lh-mono" sx={{ fontWeight: 600 }}>
                         {pt.accumulatedDistanceKm >= 1
                           ? `${pt.accumulatedDistanceKm.toFixed(2)} km`
                           : `${Math.round(pt.accumulatedDistanceKm * 1000)} m`}
@@ -1938,17 +1917,20 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
 
                 {tableDataWithDistance.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={10} align="center" sx={{ py: 4 }}>
-                      <Typography variant="body2" color="text.secondary">
-                        No recorded GPS telemetry points found for this journey.
-                      </Typography>
+                    <TableCell colSpan={10} sx={{ borderBottom: 'none' }}>
+                      <div className="tg-empty">
+                        <div className="tg-empty-icon"><TableIcon size={22} /></div>
+                        <div className="tg-empty-title">No recorded GPS telemetry points found for this journey.</div>
+                        <div className="tg-empty-text">Adjust the time range or select another journey.</div>
+                      </div>
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
+          </div>
             {hasMoreHistory && (
-              <Box sx={{ p: 2, display: 'flex', justifyContent: 'center' }}>
+              <Box sx={{ p: 2, display: 'flex', justifyContent: 'center', borderTop: '1px solid var(--tg-border)' }}>
                 <Button
                   size="small"
                   variant="outlined"
@@ -1960,10 +1942,9 @@ export default function LocationHistoryPage({ defaultTab = 'map' }: LocationHist
                 </Button>
               </Box>
             )}
-          </CardContent>
-        </Card>
+        </section>
       )}
-    </Stack>
+    </Box>
   )
 }
 

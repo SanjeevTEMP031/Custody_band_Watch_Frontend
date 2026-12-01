@@ -1,8 +1,11 @@
-﻿import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import DeviceSectionNav from '../../components/layout/DeviceSectionNav'
 import { useSearchParams } from 'react-router-dom'
-import { Alert, Box, Button, FormControlLabel, Radio, RadioGroup, Stack, Tab, Tabs } from '@mui/material'
+import { Alert, Box, Button, FormControlLabel, Radio, RadioGroup, Tab, Tabs, TextField } from '@mui/material'
 import { CloudUploadOutlined } from '@mui/icons-material'
+import { Download, PlusSquare } from 'lucide-react'
+import PageHeader from '../../components/common/PageHeader'
+import './devices.css'
 import { createDevice, getAccessToken } from '../../services/api'
 
 export default function AddDevicePage() {
@@ -19,8 +22,6 @@ export default function AddDevicePage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-  const row = { display: 'flex', alignItems: 'center', border: '1px solid #e3e3e3', minHeight: 39 }
-  const label = { width: 110, flexShrink: 0, alignSelf: 'stretch', display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#fafafa', borderRight: '1px solid #e3e3e3', fontSize: 14 }
 
   const importExcel = async (file: File | undefined) => {
     if (!file) return
@@ -95,26 +96,73 @@ export default function AddDevicePage() {
     } finally { setBusy(false) }
   }
 
-  return <Stack spacing={2} sx={{ bgcolor: '#fff', p: 1.5, minHeight: 'calc(100vh - 180px)', color: '#222', fontFamily: 'Arial, sans-serif', '& .MuiButton-root, & .MuiOutlinedInput-root': { borderRadius: .3 } }}>
-    <DeviceSectionNav />
-    <Tabs value={tab} onChange={(_, value: number) => { setTab(value); setError(''); setSuccess('') }} aria-label="Device import method" sx={{ minHeight: 36, borderBottom: '1px solid #ddd', '& .MuiTab-root': { minHeight: 36, fontSize: 14, color: '#222', px: 2 }, '& .Mui-selected': { color: '#00998c !important' }, '& .MuiTabs-indicator': { bgcolor: '#5cb879' } }}>
-      <Tab id="add-text-tab" aria-controls="device-import-panel" label="Add text" disabled={busy} /><Tab id="excel-import-tab" aria-controls="device-import-panel" label="Excel import" disabled={busy} /><Tab id="number-import-tab" aria-controls="device-import-panel" label="Import by number section" disabled={busy} />
-    </Tabs>
-    <Stack component="form" onSubmit={handleSubmit} spacing={2}>
-      {error && <Alert severity="error">{error}</Alert>}{success && <Alert severity="success">{success}</Alert>}
-      {tab === 1 && <Box sx={row}><Box sx={label}>Load download</Box><Button type="button" onClick={() => void downloadTemplate()} disabled={busy} sx={{ flex: 1, minHeight: 37, color: '#365675', fontWeight: 400 }}>Download</Button></Box>}
-      <Box sx={row}><Box component="label" htmlFor="device-model" sx={label}>Device Model</Box><Box component="select" id="device-model" value={model} onChange={event => setModel(event.target.value)} disabled={busy} sx={{ flex: 1, p: 1, minWidth: 0, border: 0, bgcolor: '#fff', fontSize: 14 }}><option value="2GSG加密">2GSG加密</option></Box></Box>
-      <Box id="device-import-panel" role="tabpanel" aria-labelledby={['add-text-tab', 'excel-import-tab', 'number-import-tab'][tab]}>
-        {tab === 1 && <Box sx={row}><Box sx={label}>Select file</Box><Button component="label" role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.querySelector('input')?.click() } }} disabled={busy} aria-label="Select Excel import file" sx={{ flex: 1, minHeight: 37, color: '#52616c', fontWeight: 400, gap: 1 }}><CloudUploadOutlined sx={{ fontSize: 18 }} />{fileName}<input type="file" accept=".xls,.xlsx" hidden disabled={busy} onChange={event => { void importExcel(event.target.files?.[0]); event.target.value = '' }} /></Button></Box>}
-        {tab === 2 && <Stack spacing={2}>
-          <Box sx={row}><Box component="label" htmlFor="start-number" sx={label}>Start number</Box><Box component="input" id="start-number" type="text" inputMode="numeric" placeholder="Start number" value={rangeStart} onChange={event => setRangeStart(event.target.value)} disabled={busy} sx={{ flex: 1, width: 0, minHeight: 37, border: 0, px: 1.25, font: '14px Arial, sans-serif' }} /></Box>
-          <Box sx={row}><Box component="label" htmlFor="device-qty" sx={label}>Device Qty</Box><Box component="input" id="device-qty" type="number" min={1} max={500} step={1} placeholder="Device Qty" value={deviceQty} onChange={event => setDeviceQty(event.target.value)} disabled={busy} sx={{ flex: 1, width: 0, minHeight: 37, border: 0, px: 1.25, font: '14px Arial, sans-serif' }} /></Box>
-        </Stack>}
-        {tab === 0 && <Box sx={{ border: '1px solid #ddd' }}><Box component="label" htmlFor="device-imeis" sx={{ display: 'block', p: 1.5, bgcolor: '#fafafa', borderBottom: '1px solid #ddd', fontSize: 14 }}>Imei</Box><Box component="textarea" id="device-imeis" value={imei} onChange={event => setImei(event.target.value)} placeholder="Imei" disabled={busy} sx={{ width: '100%', height: 100, display: 'block', border: 0, p: 1.25, resize: 'vertical', font: '14px Arial, sans-serif' }} /></Box>}
+  return <Box className="dv-page">
+    <PageHeader
+      eyebrow="Device management"
+      title="Add Device"
+      subtitle="Register new custody bands by IMEI — type them in, import a spreadsheet, or generate a numbered range."
+      icon={<PlusSquare />}
+    >
+      <Box className="dv-section-nav"><DeviceSectionNav /></Box>
+    </PageHeader>
+
+    <Box className="tg-card">
+      <Box sx={{ px: { xs: 1, sm: 2.5 }, borderBottom: '1px solid var(--tg-border)' }}>
+        <Tabs value={tab} onChange={(_, value: number) => { setTab(value); setError(''); setSuccess('') }} aria-label="Device import method" variant="scrollable" allowScrollButtonsMobile>
+          <Tab id="add-text-tab" aria-controls="device-import-panel" label="Add text" disabled={busy} /><Tab id="excel-import-tab" aria-controls="device-import-panel" label="Excel import" disabled={busy} /><Tab id="number-import-tab" aria-controls="device-import-panel" label="Import by number section" disabled={busy} />
+        </Tabs>
       </Box>
-      <Box sx={row}><Box id="offset-label" sx={label}>Is Offset</Box><RadioGroup row aria-labelledby="offset-label" value={offset} onChange={event => setOffset(event.target.value)} sx={{ pl: 1 }}><FormControlLabel value="yes" control={<Radio size="small" color="success" disabled={busy} />} label="Yes" /><FormControlLabel value="no" control={<Radio size="small" color="success" disabled={busy} />} label="No" /></RadioGroup></Box>
-      <Box sx={row}><Box id="lock-label" sx={label}>Lock Card</Box><RadioGroup row aria-labelledby="lock-label" value={lockCard} onChange={event => setLockCard(event.target.value)} sx={{ pl: 1 }}><FormControlLabel value="no" control={<Radio size="small" color="success" disabled={busy} />} label="No" /><FormControlLabel value="yes" control={<Radio size="small" color="success" disabled={busy} />} label="Yes" /></RadioGroup></Box>
-      <Box sx={{ pl: { xs: 0, sm: '110px' } }}><Button type="submit" variant="contained" disabled={busy} sx={{ bgcolor: '#00998c', minWidth: 56 }}>{busy ? 'Processing...' : 'OK'}</Button></Box>
-    </Stack>
-  </Stack>
+      <Box className="tg-card-body">
+        <Box component="form" onSubmit={handleSubmit} className="dv-form">
+          {error && <Alert severity="error">{error}</Alert>}{success && <Alert severity="success">{success}</Alert>}
+          {tab === 1 && <Box className="dv-field">
+            <Box className="dv-field-label">Load download<span className="dv-field-hint">Excel template with an Imei column</span></Box>
+            <Box><Button type="button" variant="outlined" color="inherit" startIcon={<Download size={16} />} onClick={() => void downloadTemplate()} disabled={busy}>Download</Button></Box>
+          </Box>}
+          <Box className="dv-field">
+            <Box component="label" htmlFor="device-model" className="dv-field-label">Device Model</Box>
+            <TextField select id="device-model" size="small" value={model} onChange={event => setModel(event.target.value)} disabled={busy} fullWidth slotProps={{ select: { native: true } }}>
+              <option value="2GSG加密">2GSG加密</option>
+            </TextField>
+          </Box>
+          <Box id="device-import-panel" role="tabpanel" aria-labelledby={['add-text-tab', 'excel-import-tab', 'number-import-tab'][tab]} sx={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {tab === 1 && <Box className="dv-field">
+              <Box className="dv-field-label">Select file<span className="dv-field-hint">.xls or .xlsx, up to 500 IMEIs</span></Box>
+              <Button component="label" role="button" tabIndex={0} className="dv-file-drop" onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.querySelector('input')?.click() } }} disabled={busy} aria-label="Select Excel import file">
+                <CloudUploadOutlined sx={{ fontSize: 22, color: 'text.secondary' }} />
+                <Box component="span" sx={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <Box component="span" sx={{ fontWeight: 600, color: 'text.primary', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fileName || 'Choose a spreadsheet'}</Box>
+                  <Box component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>{fileName ? `${excelImeis.length} IMEI values loaded` : 'Click to browse'}</Box>
+                </Box>
+                <input type="file" accept=".xls,.xlsx" hidden disabled={busy} onChange={event => { void importExcel(event.target.files?.[0]); event.target.value = '' }} />
+              </Button>
+            </Box>}
+            {tab === 2 && <>
+              <Box className="dv-field">
+                <Box component="label" htmlFor="start-number" className="dv-field-label">Start number<span className="dv-field-hint">15-digit first IMEI</span></Box>
+                <TextField id="start-number" size="small" placeholder="Start number" value={rangeStart} onChange={event => setRangeStart(event.target.value)} disabled={busy} fullWidth slotProps={{ htmlInput: { inputMode: 'numeric', style: { fontFamily: 'var(--tg-font-mono)' } } }} />
+              </Box>
+              <Box className="dv-field">
+                <Box component="label" htmlFor="device-qty" className="dv-field-label">Device Qty<span className="dv-field-hint">1 – 500</span></Box>
+                <TextField id="device-qty" type="number" size="small" placeholder="Device Qty" value={deviceQty} onChange={event => setDeviceQty(event.target.value)} disabled={busy} sx={{ maxWidth: 200 }} slotProps={{ htmlInput: { min: 1, max: 500, step: 1 } }} />
+              </Box>
+            </>}
+            {tab === 0 && <Box className="dv-field">
+              <Box component="label" htmlFor="device-imeis" className="dv-field-label">Imei<span className="dv-field-hint">One per line, or separated by commas</span></Box>
+              <TextField id="device-imeis" multiline minRows={4} value={imei} onChange={event => setImei(event.target.value)} placeholder="Imei" disabled={busy} fullWidth slotProps={{ htmlInput: { style: { fontFamily: 'var(--tg-font-mono)', fontSize: 13 } } }} />
+            </Box>}
+          </Box>
+          <Box className="dv-field">
+            <Box id="offset-label" className="dv-field-label">Is Offset</Box>
+            <RadioGroup row aria-labelledby="offset-label" value={offset} onChange={event => setOffset(event.target.value)}><FormControlLabel value="yes" control={<Radio size="small" disabled={busy} />} label="Yes" /><FormControlLabel value="no" control={<Radio size="small" disabled={busy} />} label="No" /></RadioGroup>
+          </Box>
+          <Box className="dv-field">
+            <Box id="lock-label" className="dv-field-label">Lock Card</Box>
+            <RadioGroup row aria-labelledby="lock-label" value={lockCard} onChange={event => setLockCard(event.target.value)}><FormControlLabel value="no" control={<Radio size="small" disabled={busy} />} label="No" /><FormControlLabel value="yes" control={<Radio size="small" disabled={busy} />} label="Yes" /></RadioGroup>
+          </Box>
+          <Box className="dv-form-actions"><Button type="submit" variant="contained" disabled={busy} sx={{ minWidth: 96 }}>{busy ? 'Processing...' : 'OK'}</Button></Box>
+        </Box>
+      </Box>
+    </Box>
+  </Box>
 }

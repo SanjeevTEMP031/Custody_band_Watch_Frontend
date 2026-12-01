@@ -6,6 +6,7 @@ import App from './App'
 import { store } from './store/store'
 import './firebase'
 import './index.css'
+import './styles/ui.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

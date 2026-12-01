@@ -1,20 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Box, Card, CardContent, Chip, Tooltip, Typography, useTheme } from '@mui/material'
+import { Tooltip } from '@mui/material'
 import {
-  MapPin,
-  Flag,
   Navigation,
   Clock,
   Activity,
-  CheckCircle2,
-  Radio,
   Battery,
   Gauge,
-  AlertTriangle,
-  Wifi,
-  WifiOff,
 } from 'lucide-react'
 import type { TripRecord } from '../../lib/firebase'
+import './locationHistory.css'
 
 interface TripSummaryCardProps {
   trip: TripRecord | null
@@ -116,7 +110,6 @@ export default function TripSummaryCard({
   hasGpsFix = true,
   frozenEndTime,
 }: TripSummaryCardProps) {
-  const theme = useTheme()
   const [nowMs, setNowMs] = useState<number>(Date.now())
 
   const isInProgress = trip?.status === 'in_progress'
@@ -134,13 +127,15 @@ export default function TripSummaryCard({
 
   if (!trip) {
     return (
-      <Card variant="outlined" sx={{ borderRadius: 2, bgcolor: '#f8fafc', borderStyle: 'dashed' }}>
-        <CardContent sx={{ py: 3, textAlign: 'center' }}>
-          <Typography variant="body2" color="text.secondary">
+      <section className="tg-card">
+        <div className="tg-empty" style={{ padding: '28px 20px' }}>
+          <div className="tg-empty-icon"><Activity size={22} /></div>
+          <div className="tg-empty-title">No journey selected</div>
+          <div className="tg-empty-text">
             Select a device and journey or start a new journey to view route details and live distance.
-          </Typography>
-        </CardContent>
-      </Card>
+          </div>
+        </div>
+      </section>
     )
   }
 
@@ -177,276 +172,144 @@ export default function TripSummaryCard({
 
   const relativeTimeStr = getRelativeTimeAgo(latestGpsTime ?? trip.current_location?.timestamp, nowMs)
 
-  return (
-    <Card
-      elevation={0}
-      sx={{
-        borderRadius: 2.5,
-        border: '1px solid',
-        borderColor: isInProgress ? 'primary.light' : 'divider',
-        bgcolor: '#ffffff',
-        overflow: 'hidden',
-        boxShadow: isInProgress
-          ? '0 4px 20px -2px rgba(37, 99, 235, 0.12)'
-          : '0 2px 8px rgba(0, 0, 0, 0.04)',
-      }}
-    >
-      {/* Top Status Header */}
-      <Box
-        sx={{
-          px: 3,
-          py: 1.75,
-          bgcolor: isInProgress ? 'rgba(37, 99, 235, 0.04)' : '#f8fafc',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 1.5,
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          <Activity size={18} color={isInProgress ? theme.palette.primary.main : '#64748b'} />
-          <Box>
-            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1e293b' }}>
-              Journey Summary
-              {trip.wearer_name ? ` — ${trip.wearer_name}` : ` — Device ${trip.device_id}`}
-            </Typography>
-            <Typography variant="caption" sx={{ display: 'block', color: '#64748b' }}>
-              Journey ID: {trip.id}
-            </Typography>
-          </Box>
-        </Box>
+  const statusLower = String(trip.status || '').toLowerCase()
+  const acceptedFixes = routeDiagnostics?.acceptedFixes ?? trip.point_count ?? trip.route_points?.length ?? 0
 
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-          {/* Status Chip */}
+  return (
+    <section className={`tg-card ts-card${isInProgress ? ' is-live' : ''}`} aria-label="Journey summary">
+      {/* Top Status Header */}
+      <header className="tg-card-header">
+        <div className="ts-head-title">
+          <span className="ts-head-icon" aria-hidden="true"><Activity size={18} /></span>
+          <div style={{ minWidth: 0 }}>
+            <h2 className="tg-card-title">
+              Journey summary
+              {trip.wearer_name ? ` — ${trip.wearer_name}` : ` — Device ${trip.device_id}`}
+            </h2>
+            <p className="tg-card-subtitle" style={{ fontFamily: 'var(--tg-font-mono)' }}>
+              Journey ID: {trip.id}
+            </p>
+          </div>
+        </div>
+
+        <div className="ts-badges">
+          {/* Status */}
           {isInProgress ? (
-            <Chip
-              icon={<Radio size={14} className="animate-pulse" />}
-              label="Active"
-              color="primary"
-              size="small"
-              sx={{ fontWeight: 600, px: 0.5 }}
-            />
-          ) : String(trip.status || '').toLowerCase() === 'interrupted' ? (
-            <Chip
-              icon={<AlertTriangle size={14} />}
-              label="Interrupted"
-              size="small"
-              sx={{ fontWeight: 600, px: 0.5, bgcolor: '#fef3c7', color: '#92400e' }}
-            />
+            <span className="tg-status tg-status--info">Active</span>
+          ) : statusLower === 'interrupted' ? (
+            <span className="tg-status tg-status--warning">Interrupted</span>
           ) : (
-            <Chip
-              icon={<CheckCircle2 size={14} />}
-              label="Completed"
-              size="small"
-              sx={{
-                fontWeight: 600,
-                px: 0.5,
-                bgcolor: '#dcfce7',
-                color: '#166534',
-              }}
-            />
+            <span className="tg-status tg-status--success">Completed</span>
           )}
 
           {/* GPS Freshness / Stale Indicator */}
           {isInProgress && (
             isGpsStale ? (
               <Tooltip title="No GPS fix received in the past 15 minutes">
-                <Chip
-                  icon={<AlertTriangle size={14} color="#b45309" />}
-                  label={`Stale GPS (${relativeTimeStr})`}
-                  size="small"
-                  sx={{ bgcolor: '#fef3c7', color: '#92400e', fontWeight: 600, border: '1px solid #fde68a' }}
-                />
+                <span className="tg-status tg-status--warning">Stale GPS ({relativeTimeStr})</span>
               </Tooltip>
             ) : hasGpsFix ? (
-              <Chip
-                icon={<Wifi size={14} color="#16a34a" />}
-                label={`GPS Live (${relativeTimeStr})`}
-                size="small"
-                sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 600, border: '1px solid #bbf7d0' }}
-              />
+              <span className="tg-status tg-status--online">GPS live ({relativeTimeStr})</span>
             ) : (
-              <Chip
-                icon={<WifiOff size={14} color="#64748b" />}
-                label="No GPS Fix"
-                size="small"
-                sx={{ bgcolor: '#f1f5f9', color: '#475569', fontWeight: 600 }}
-              />
+              <span className="tg-status tg-status--neutral">No GPS fix</span>
             )
           )}
 
           {/* Battery Indicator */}
           {effectiveBattery != null && (
-            <Chip
-              icon={<Battery size={14} color={effectiveBattery <= 20 ? '#dc2626' : '#16a34a'} />}
-              label={`${effectiveBattery}%`}
-              size="small"
-              variant="outlined"
-              sx={{ fontWeight: 600, fontSize: 12 }}
-            />
+            <span className="ts-meta-badge" title="Battery">
+              <Battery size={13} color={effectiveBattery <= 20 ? '#d92d20' : '#0f9f6e'} />
+              {effectiveBattery}%
+            </span>
           )}
 
           {/* Speed Indicator */}
           {effectiveSpeed != null && effectiveSpeed > 0 && (
-            <Chip
-              icon={<Gauge size={14} color="#2563eb" />}
-              label={`${effectiveSpeed} km/h`}
-              size="small"
-              variant="outlined"
-              sx={{ fontWeight: 600, fontSize: 12 }}
-            />
+            <span className="ts-meta-badge" title="Speed">
+              <Gauge size={13} />
+              {effectiveSpeed} km/h
+            </span>
           )}
 
           {/* Heading Indicator */}
           {effectiveHeading != null && effectiveHeading >= 0 && (
-            <Chip
-              icon={<Navigation size={14} color="#0284c7" style={{ transform: `rotate(${effectiveHeading}deg)` }} />}
-              label={`${Math.round(effectiveHeading)}° ${getCompassDirection(effectiveHeading)}`}
-              size="small"
-              variant="outlined"
-              sx={{ fontWeight: 600, fontSize: 12 }}
-            />
+            <span className="ts-meta-badge" title="Heading">
+              <Navigation size={13} style={{ transform: `rotate(${effectiveHeading}deg)` }} />
+              {Math.round(effectiveHeading)}° {getCompassDirection(effectiveHeading)}
+            </span>
           )}
 
-          {/* Point Count Chip */}
-          <Chip
-            label={`${routeDiagnostics?.acceptedFixes ?? trip.point_count ?? trip.route_points?.length ?? 0} Accepted Fixes`}
-            size="small"
-            variant="outlined"
-            sx={{ fontWeight: 500, fontSize: 12 }}
-          />
-        </Box>
-      </Box>
+          {/* Point Count */}
+          <span className="ts-meta-badge">{acceptedFixes} accepted fixes</span>
+        </div>
+      </header>
 
-      <CardContent sx={{ p: 3 }}>
-        <Box
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: {
-              xs: '1fr',
-              sm: '1fr 1fr',
-              md: 'repeat(4, 1fr)',
-            },
-            gap: 2.5,
-          }}
-        >
-          {/* 1. TOTAL DISTANCE TRAVELLED */}
-          <Box sx={{ p: 2, bgcolor: '#eff6ff', borderRadius: 2, border: '1px solid #bfdbfe', height: '100%' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-              <Navigation size={16} color="#2563eb" />
-              <Typography variant="caption" sx={{ fontWeight: 600, color: '#1e40af', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Total Travelled Distance
-              </Typography>
-            </Box>
-            <Typography variant="h4" sx={{ fontWeight: 800, color: '#1d4ed8', mt: 1 }}>
-              {routeDiagnostics?.distanceEstimated ? `~${distanceDisplay}` : distanceDisplay}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-              {routeDiagnostics?.distanceEstimated
-                ? 'Estimated from accepted GPS segments; gaps excluded'
-                : 'Consecutive accepted GPS fixes'}
-            </Typography>
-          </Box>
+      <div className="ts-stats">
+        {/* 1. TOTAL DISTANCE TRAVELLED */}
+        <div className="ts-stat">
+          <span className="ts-stat-label"><Navigation size={14} color="#2563eb" />Total travelled distance</span>
+          <span className="ts-stat-value">
+            {routeDiagnostics?.distanceEstimated ? `~${distanceDisplay}` : distanceDisplay}
+          </span>
+          <span className="ts-stat-caption">
+            {routeDiagnostics?.distanceEstimated
+              ? 'Estimated from accepted GPS segments; gaps excluded'
+              : 'Consecutive accepted GPS fixes'}
+          </span>
+        </div>
 
-          {/* 2. DURATION */}
-          <Box sx={{ p: 2, bgcolor: '#f8fafc', borderRadius: 2, border: '1px solid #e2e8f0', height: '100%' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-              <Clock size={16} color="#64748b" />
-              <Typography variant="caption" sx={{ fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Travel Duration
-              </Typography>
-            </Box>
-            <Typography variant="h4" sx={{ fontWeight: 800, color: '#0f172a', mt: 1 }}>
-              {durationStr}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-              {isInProgress 
-                ? (isGpsStale ? 'Paused (device offline/stale)' : 'Live journey elapsed time')
-                : 'Total journey duration'}
-            </Typography>
-          </Box>
+        {/* 2. DURATION */}
+        <div className="ts-stat">
+          <span className="ts-stat-label"><Clock size={14} />Travel duration</span>
+          <span className="ts-stat-value">{durationStr}</span>
+          <span className="ts-stat-caption">
+            {isInProgress
+              ? (isGpsStale ? 'Paused (device offline/stale)' : 'Live journey elapsed time')
+              : 'Total journey duration'}
+          </span>
+        </div>
 
-          {/* 3. START LOCATION & TIME */}
-          <Box sx={{ p: 2, bgcolor: '#f0fdf4', borderRadius: 2, border: '1px solid #bbf7d0', height: '100%' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-              <MapPin size={16} color="#16a34a" />
-              <Typography variant="caption" sx={{ fontWeight: 600, color: '#166534', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                Start Location
-              </Typography>
-            </Box>
-            <Typography variant="body2" sx={{ fontWeight: 700, color: '#14532d', mt: 1 }}>
-              {formatCoords(trip.start_location?.latitude, trip.start_location?.longitude)}
-            </Typography>
-            <Typography variant="caption" sx={{ display: 'block', color: '#15803d', mt: 0.5 }}>
-              {formatDateTime(trip.start_time)}
-            </Typography>
-          </Box>
+        {/* 3. START LOCATION & TIME */}
+        <div className="ts-stat">
+          <span className="ts-stat-label"><span className="ts-stat-marker" style={{ background: '#0f9f6e' }} />Start location</span>
+          <span className="ts-stat-value ts-stat-value--coords">
+            {formatCoords(trip.start_location?.latitude, trip.start_location?.longitude)}
+          </span>
+          <span className="ts-stat-caption">{formatDateTime(trip.start_time)}</span>
+        </div>
 
-          {/* 4. CURRENT POSITION / END LOCATION */}
-          <Box
-            sx={{
-              p: 2,
-              bgcolor: isInProgress ? '#fffbeb' : '#fef2f2',
-              borderRadius: 2,
-              border: '1px solid',
-              borderColor: isInProgress ? '#fde68a' : '#fecaca',
-              height: '100%',
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-              <Flag size={16} color={isInProgress ? '#d97706' : '#dc2626'} />
-              <Typography
-                variant="caption"
-                sx={{
-                  fontWeight: 600,
-                  color: isInProgress ? '#92400e' : '#991b1b',
-                  textTransform: 'uppercase',
-                  letterSpacing: 0.5,
-                }}
-              >
-                {isInProgress ? activePositionLabel : 'End Location'}
-              </Typography>
-            </Box>
-            <Typography
-              variant="body2"
-              sx={{
-                fontWeight: 700,
-                color: isInProgress ? '#78350f' : '#7f1d1d',
-                mt: 1,
-              }}
-            >
-              {isInProgress
-                ? formatCoords(
-                    activePosition?.latitude,
-                    activePosition?.longitude
-                  )
-                : formatCoords(trip.end_location?.latitude, trip.end_location?.longitude)}
-            </Typography>
-            <Typography
-              variant="caption"
-              sx={{
-                display: 'block',
-                color: isInProgress ? '#b45309' : '#b91c1c',
-                mt: 0.5,
-              }}
-            >
-              {isInProgress
-                ? `${isGpsStale || !hasGpsFix ? 'Last update' : 'Updated'}: ${latestTimeStr} (${relativeTimeStr})`
-                : formatDateTime(trip.end_time)}
-            </Typography>
-          </Box>
-        </Box>
-        {routeDiagnostics && (
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 2 }}>
-            <Chip size="small" variant="outlined" label={`${routeDiagnostics.rejectedOutliers} rejected outliers`} />
-            <Chip size="small" variant="outlined" label={`${routeDiagnostics.gpsGaps} GPS gaps`} />
-            <Chip size="small" variant="outlined" label={`${routeDiagnostics.duplicateFixes} duplicate fixes`} />
-          </Box>
-        )}
-      </CardContent>
-    </Card>
+        {/* 4. CURRENT POSITION / END LOCATION */}
+        <div className="ts-stat">
+          <span className="ts-stat-label">
+            <span
+              className="ts-stat-marker"
+              style={{ background: isInProgress ? (isGpsStale || !hasGpsFix ? '#8492a6' : '#0b7fc7') : '#d92d20' }}
+            />
+            {isInProgress ? activePositionLabel : 'End location'}
+          </span>
+          <span className="ts-stat-value ts-stat-value--coords">
+            {isInProgress
+              ? formatCoords(
+                  activePosition?.latitude,
+                  activePosition?.longitude
+                )
+              : formatCoords(trip.end_location?.latitude, trip.end_location?.longitude)}
+          </span>
+          <span className="ts-stat-caption">
+            {isInProgress
+              ? `${isGpsStale || !hasGpsFix ? 'Last update' : 'Updated'}: ${latestTimeStr} (${relativeTimeStr})`
+              : formatDateTime(trip.end_time)}
+          </span>
+        </div>
+      </div>
+
+      {routeDiagnostics && (
+        <div className="ts-diagnostics">
+          <span><strong>{routeDiagnostics.rejectedOutliers}</strong> rejected outliers</span>
+          <span><strong>{routeDiagnostics.gpsGaps}</strong> GPS gaps</span>
+          <span><strong>{routeDiagnostics.duplicateFixes}</strong> duplicate fixes</span>
+        </div>
+      )}
+    </section>
   )
 }

@@ -11,12 +11,14 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Typography,
 } from '@mui/material'
-import { FileDownloadOutlined } from '@mui/icons-material'
+import { BadgeOutlined, BusinessOutlined, FileDownloadOutlined, GroupOutlined, SearchOutlined } from '@mui/icons-material'
 import { getAccessToken, listUsers } from '../../services/api'
 import { useApiData } from '../../hooks/useApiData'
 import StatisticsSectionNav from '../../components/layout/StatisticsSectionNav'
+import PageHeader from '../../components/common/PageHeader'
+import { humanize } from '../alerts/alertUi'
+import { EmptyState, KpiGrid, KpiTile, SectionCard, TableScroll } from '../alerts/ui'
 
 const dayKey = (value: string | Date) => {
   const date = new Date(value)
@@ -91,168 +93,183 @@ export default function UserStatisticsPage() {
   }
 
   const control = {
-    flex: '1 1 180px',
-    minWidth: 160,
-    '& .MuiOutlinedInput-root': { borderRadius: 0, bgcolor: '#fff', font: '14px Arial, sans-serif' },
+    minWidth: 0,
+    '& .MuiOutlinedInput-root': { bgcolor: 'var(--tg-surface)' },
   }
 
   const menuProps = {
     slotProps: {
       paper: {
         sx: {
-          borderRadius: 0,
-          '& .MuiMenuItem-root': { font: '14px Arial, sans-serif', minHeight: 36 },
-          '& .MuiMenuItem-root.Mui-selected, & .MuiMenuItem-root.Mui-selected:hover, & .MuiMenuItem-root.Mui-selected.Mui-focusVisible': {
-            bgcolor: '#d9f0ff',
-            color: '#123047',
-          },
+          '& .MuiMenuItem-root': { fontSize: 14, minHeight: 36 },
         },
       },
     },
   }
 
   const cell = {
-    border: '1px solid #e3e3e3',
-    p: 1.2,
-    font: '14px Arial, sans-serif',
-    color: '#475569',
+    py: 1.25,
+    px: 2,
+    fontSize: 13,
+    color: 'var(--tg-text-secondary)',
     whiteSpace: 'nowrap',
   }
 
+  // Presentation-only role breakdown of the filtered users.
+  const roleSummary = useMemo(() => {
+    const counts = new Map<string, number>()
+    users.forEach(user => {
+      const role = user.role || 'End-user'
+      counts.set(role, (counts.get(role) ?? 0) + 1)
+    })
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])
+  }, [users])
+  const companiesCount = useMemo(() => new Set(users.map(user => user.company || 'TrackGuard 360')).size, [users])
+
   return (
-    <Stack spacing={0} sx={{ bgcolor: '#fff', minHeight: 'calc(100vh - 180px)', minWidth: 0, p: 2 }}>
-      {/* Statistics Section Tabs */}
-      <StatisticsSectionNav />
-
-      {/* Header */}
-      <Box sx={{ mb: 1 }}>
-        <Typography variant="h5" sx={{ fontWeight: 700, color: '#0f172a', mb: 0.5 }}>
-          User Statistics
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          View user count statistics in real time and export the entire user list.
-        </Typography>
-      </Box>
-
-      {/* 4.3 Form Filters */}
-      <Box
-        component="form"
-        onSubmit={lookup}
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 1,
-          p: 2,
-          bgcolor: '#f8fafc',
-          border: '1px solid #e2e8f0',
-          borderLeft: '4px solid #0284c7',
-          borderRadius: 1,
-          mb: 2,
-        }}
+    <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+      <PageHeader
+        eyebrow="Statistical management"
+        icon={<GroupOutlined />}
+        title="User Statistics"
+        subtitle="View user count statistics in real time and export the entire user list."
+        actions={
+          /* ⑤ Click "Import Excel" to export data */
+          <Button
+            type="button"
+            variant="outlined"
+            color="inherit"
+            disabled={loading || exporting}
+            onClick={() => void exportExcel()}
+            startIcon={<FileDownloadOutlined />}
+          >
+            {exporting ? 'Exporting...' : 'Import Excel'}
+          </Button>
+        }
       >
-        {/* ① Select time period */}
-        <TextField
-          type="date"
-          size="small"
-          label="Start Time"
-          focused
-          value={start}
-          onChange={event => setStart(event.target.value)}
-          slotProps={{ htmlInput: { 'aria-label': 'Start date' } }}
-          sx={control}
-        />
-        <TextField
-          type="date"
-          size="small"
-          label="End Time"
-          focused
-          value={end}
-          onChange={event => setEnd(event.target.value)}
-          slotProps={{ htmlInput: { 'aria-label': 'End date', min: start } }}
-          sx={control}
-        />
+        <StatisticsSectionNav />
+      </PageHeader>
 
-        {/* ② Select only self or include sub-company */}
-        <TextField
-          select
-          size="small"
-          value={scope}
-          onChange={event => setScope(event.target.value)}
-          slotProps={{ select: { inputProps: { 'aria-label': 'Management Scope' }, MenuProps: menuProps } }}
-          sx={{ ...control, minWidth: 200 }}
+      {/* 4.3 Form filters */}
+      <SectionCard title="Filters" subtitle="Choose a creation period and management scope, then run Lookup.">
+        <Box
+          component="form"
+          onSubmit={lookup}
+          sx={{
+            p: 2.5,
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', md: 'repeat(3, minmax(0, 1fr)) auto' },
+            gap: 1.5,
+            alignItems: 'end',
+          }}
         >
-          {['Only self', 'Include subcompany'].map(value => (
-            <MenuItem key={value} value={value}>
-              {value}
-            </MenuItem>
-          ))}
-        </TextField>
+          {/* ① Select time period */}
+          <TextField
+            type="date"
+            size="small"
+            label="Start time"
+            value={start}
+            onChange={event => setStart(event.target.value)}
+            slotProps={{ htmlInput: { 'aria-label': 'Start date' }, inputLabel: { shrink: true } }}
+            sx={control}
+          />
+          <TextField
+            type="date"
+            size="small"
+            label="End time"
+            value={end}
+            onChange={event => setEnd(event.target.value)}
+            slotProps={{ htmlInput: { 'aria-label': 'End date', min: start }, inputLabel: { shrink: true } }}
+            sx={control}
+          />
 
-        {/* ③ Click "Lookup" */}
-        <Button
-          type="submit"
-          variant="contained"
-          disabled={loading}
-          sx={{ bgcolor: '#0284c7', borderRadius: 0.5, height: 40, px: 3, fontWeight: 600, textTransform: 'none' }}
-        >
-          Lookup
-        </Button>
+          {/* ② Select only self or include sub-company */}
+          <TextField
+            select
+            size="small"
+            label="Scope"
+            value={scope}
+            onChange={event => setScope(event.target.value)}
+            slotProps={{ inputLabel: { shrink: true }, select: { inputProps: { 'aria-label': 'Management Scope' }, MenuProps: menuProps } }}
+            sx={control}
+          >
+            {['Only self', 'Include subcompany'].map(value => (
+              <MenuItem key={value} value={value}>
+                {value}
+              </MenuItem>
+            ))}
+          </TextField>
 
-        {/* ⑤ Click "Import Excel" to export data */}
-        <Button
-          type="button"
-          variant="contained"
-          disabled={loading || exporting}
-          onClick={() => void exportExcel()}
-          startIcon={<FileDownloadOutlined />}
-          sx={{ bgcolor: '#10b981', '&:hover': { bgcolor: '#059669' }, borderRadius: 0.5, height: 40, px: 2, fontWeight: 600, textTransform: 'none' }}
-        >
-          {exporting ? 'Exporting...' : 'Import Excel'}
-        </Button>
-      </Box>
+          {/* ③ Click "Lookup" */}
+          <Button type="submit" variant="contained" disabled={loading} startIcon={<SearchOutlined />} sx={{ minWidth: 120, height: 40 }}>
+            Lookup
+          </Button>
+        </Box>
+      </SectionCard>
 
-      {(message || error) && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {message || error}
-        </Alert>
-      )}
+      {(message || error) && <Alert severity="error">{message || error}</Alert>}
 
       {/* ④ Showing all the user details */}
-      <Box sx={{ border: '1px solid #e2e8f0', borderRadius: 1, minHeight: 'max(330px, calc(100dvh - 390px))', overflow: 'auto' }}>
-        {lookedUp && (
-          <Table sx={{ minWidth: 900 }}>
-            <TableHead>
-              <TableRow>
-                {['Customer Name / Company', 'Login Name / Email', 'Contact Person', 'Phone Number', 'Account Role', 'Create Time'].map(label => (
-                  <TableCell key={label} sx={{ ...cell, bgcolor: '#f8fafc', fontWeight: 700, position: 'sticky', top: 0, zIndex: 1 }}>
-                    {label}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {users.map(user => (
-                <TableRow key={user.id} hover>
-                  <TableCell sx={cell}>{user.company || 'TrackGuard 360'}</TableCell>
-                  <TableCell sx={{ ...cell, fontWeight: 600 }}>{user.login_name ?? user.email}</TableCell>
-                  <TableCell sx={cell}>{user.contact ?? user.full_name ?? '-'}</TableCell>
-                  <TableCell sx={cell}>{user.phone || '+91 98765 43210'}</TableCell>
-                  <TableCell sx={cell}>{user.role || 'End-user'}</TableCell>
-                  <TableCell sx={cell}>{user.created_at ? new Date(user.created_at).toLocaleString() : '2026-01-01'}</TableCell>
-                </TableRow>
-              ))}
-              {!users.length && (
-                <TableRow>
-                  <TableCell colSpan={6} sx={{ ...cell, textAlign: 'center', color: '#94a3b8', py: 4 }}>
-                    {loading ? 'Loading...' : 'No users found for selected parameters.'}
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        )}
-      </Box>
+      {lookedUp ? (
+        <>
+          <KpiGrid>
+            <KpiTile label="Users in period" value={users.length} icon={<GroupOutlined />} tone="primary" hint={`${filters.start} to ${filters.end}`} />
+            <KpiTile label="Companies" value={companiesCount} icon={<BusinessOutlined />} tone="neutral" hint={filters.scope} />
+            {roleSummary.slice(0, 2).map(([role, value]) => (
+              <KpiTile key={role} label={humanize(role)} value={value} icon={<BadgeOutlined />} tone="info" hint="Account role" />
+            ))}
+          </KpiGrid>
+
+          <SectionCard title="User records" subtitle={`${users.length} users match the applied filters`}>
+            <TableScroll sx={{ maxHeight: 'max(330px, calc(100dvh - 390px))', overflowY: 'auto' }}>
+              <Table stickyHeader sx={{ minWidth: 900 }}>
+                <TableHead>
+                  <TableRow>
+                    {['Customer Name / Company', 'Login Name / Email', 'Contact Person', 'Phone Number', 'Account Role', 'Create Time'].map(label => (
+                      <TableCell key={label} sx={{ whiteSpace: 'nowrap' }}>
+                        {label}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {users.map(user => (
+                    <TableRow key={user.id} hover>
+                      <TableCell sx={cell}>{user.company || 'TrackGuard 360'}</TableCell>
+                      <TableCell sx={{ ...cell, fontWeight: 600, color: 'var(--tg-text)' }}>{user.login_name ?? user.email}</TableCell>
+                      <TableCell sx={cell}>{user.contact ?? user.full_name ?? '-'}</TableCell>
+                      <TableCell sx={{ ...cell, fontVariantNumeric: 'tabular-nums' }}>{user.phone || '+91 98765 43210'}</TableCell>
+                      <TableCell sx={cell}>
+                        <span className="tg-status tg-status--info">{user.role || 'End-user'}</span>
+                      </TableCell>
+                      <TableCell sx={{ ...cell, fontVariantNumeric: 'tabular-nums' }}>{user.created_at ? new Date(user.created_at).toLocaleString() : '2026-01-01'}</TableCell>
+                    </TableRow>
+                  ))}
+                  {!users.length && (
+                    <TableRow>
+                      <TableCell colSpan={6} sx={{ borderBottom: 0 }}>
+                        {loading ? (
+                          <EmptyState title="Loading..." />
+                        ) : (
+                          <EmptyState icon={<SearchOutlined />} title="No users found" text="No users found for selected parameters." />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </TableScroll>
+          </SectionCard>
+        </>
+      ) : (
+        <SectionCard>
+          <EmptyState
+            icon={<GroupOutlined />}
+            title="Run a lookup to see user statistics"
+            text="Choose a period and scope above, then click Lookup to list users or Import Excel to export them."
+          />
+        </SectionCard>
+      )}
     </Stack>
   )
 }

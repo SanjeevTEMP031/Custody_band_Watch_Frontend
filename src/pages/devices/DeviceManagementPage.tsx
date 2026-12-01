@@ -1,12 +1,15 @@
 ﻿import { useCallback, useState } from 'react'
 import DeviceSectionNav from '../../components/layout/DeviceSectionNav'
-import { Alert, Box, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Search, Trash2, Watch } from 'lucide-react'
 import DeviceTable from './DeviceTable'
 import ApiFeedback from '../../components/common/ApiFeedback'
+import PageHeader from '../../components/common/PageHeader'
 import { useApiData } from '../../hooks/useApiData'
 import { useRealtimeDevices } from '../../hooks/useRealtimeDevices'
 import { mergeDevicesWithFirestore } from '../../lib/firebase'
 import { assignDevice, getAccessToken, listDevices, listPeople, unassignDevice } from '../../services/api'
+import './devices.css'
 
 function DeviceManagementPage() {
   const [exporting, setExporting] = useState(false)
@@ -37,6 +40,11 @@ function DeviceManagementPage() {
   )
   const pageCount = Math.max(1, Math.ceil(filteredDevices.length / pageSize))
   const currentPage = Math.min(page, pageCount - 1)
+
+  // Summary figures (display only)
+  const onlineCount = devices.filter(device => (device.status || '').toLowerCase() === 'online').length
+  const assignedCount = devices.filter(device => device.custody_person_id != null).length
+
   const exportDevices = async () => {
     setExporting(true)
     setActionError('')
@@ -74,52 +82,122 @@ function DeviceManagementPage() {
   }
 
   return (
-    <Stack spacing={1.5} sx={{ bgcolor: '#fff', p: 1.5, minWidth: 0, minHeight: 'calc(100vh - 180px)', '& .MuiButton-root': { borderRadius: .3 }, '& .MuiOutlinedInput-root': { borderRadius: .3 } }}>
-      {actionError && <Alert severity="error" onClose={() => setActionError('')}>{actionError}</Alert>}
-      {actionNotice && <Alert severity="success" onClose={() => setActionNotice('')}>{actionNotice}</Alert>}
-      <DeviceSectionNav />
-      <Box component="form" onSubmit={event => { event.preventDefault(); setLookup(search.trim()); setPage(0) }} sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-        <TextField size="small" label="IMEI / Device Name" value={search} onChange={event => setSearch(event.target.value)} />
-        <TextField select size="small" label="Status" value={status} onChange={event => { setStatus(event.target.value); setPage(0) }} sx={{ minWidth: 180 }}>
-          <MenuItem value="All">All</MenuItem>
-          {[...new Set(devices.map(device => device.status).filter((value): value is string => Boolean(value)))].map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
-        </TextField>
-        <Button type="submit" variant="contained" sx={{ bgcolor: '#00998c', borderRadius: 0.5 }}>Lookup</Button>
-                <Button
-          type="button"
-          variant="contained"
-          color="error"
-          onClick={() => setBulkDeleteOpen(true)}
-          disabled={selectedIds.length === 0}
-          sx={{ borderRadius: 0.5 }}
+    <Box className="dv-page">
+      <PageHeader
+        eyebrow="Device management"
+        title="Devices"
+        subtitle="Inventory of every custody band on the platform — status, telemetry, assignment and remote operations."
+        icon={<Watch />}
+        actions={
+          <>
+            <Button variant="outlined" color="inherit" startIcon={<RefreshCw size={16} />} onClick={reload} disabled={loading}>
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              variant="outlined"
+              color="error"
+              startIcon={<Trash2 size={16} />}
+              onClick={() => setBulkDeleteOpen(true)}
+              disabled={selectedIds.length === 0}
+            >
+              Bulk Delete Device ({selectedIds.length})
+            </Button>
+            <Button
+              type="button"
+              variant="contained"
+              startIcon={<Download size={16} />}
+              onClick={() => void exportDevices()}
+              disabled={exporting || loading}
+            >
+              {exporting ? 'Exporting...' : 'Export'}
+            </Button>
+          </>
+        }
+      >
+        <Box className="dv-section-nav"><DeviceSectionNav /></Box>
+      </PageHeader>
+
+      {(actionError || actionNotice) && (
+        <Stack spacing={1.5} sx={{ mt: '-8px' }}>
+          {actionError && <Alert severity="error" onClose={() => setActionError('')}>{actionError}</Alert>}
+          {actionNotice && <Alert severity="success" onClose={() => setActionNotice('')}>{actionNotice}</Alert>}
+        </Stack>
+      )}
+
+      <Box className="tg-kpi-grid">
+        <Box className="tg-kpi">
+          <span className="tg-kpi-label">Total devices</span>
+          <span className="tg-kpi-value">{devices.length}</span>
+          <span className="dv-kpi-hint">Registered custody bands</span>
+        </Box>
+        <Box className="tg-kpi">
+          <span className="tg-kpi-label">Online</span>
+          <span className="tg-kpi-value dv-kpi-value--success">{onlineCount}</span>
+          <span className="dv-kpi-hint">Currently connected</span>
+        </Box>
+        <Box className="tg-kpi">
+          <span className="tg-kpi-label">Offline / inactive</span>
+          <span className="tg-kpi-value dv-kpi-value--muted">{devices.length - onlineCount}</span>
+          <span className="dv-kpi-hint">Not reporting right now</span>
+        </Box>
+        <Box className="tg-kpi">
+          <span className="tg-kpi-label">Assigned</span>
+          <span className="tg-kpi-value">{assignedCount}</span>
+          <span className="dv-kpi-hint">Bound to a custody person</span>
+        </Box>
+      </Box>
+
+      <Box className="tg-card">
+        <Box
+          component="form"
+          className="dv-toolbar"
+          onSubmit={event => { event.preventDefault(); setLookup(search.trim()); setPage(0) }}
         >
-          Bulk Delete Device ({selectedIds.length})
-        </Button>
-        <Button type="button" variant="contained" onClick={() => void exportDevices()} disabled={exporting || loading} sx={{ bgcolor: '#00998c', borderRadius: 0.5 }}>{exporting ? 'Exporting...' : 'Export'}</Button>
-      </Box>
-      <Card sx={{ borderRadius: 0, boxShadow: 'none', border: '1px solid #e3e3e3' }}>
-        <CardContent sx={{ p: 0, '&:last-child': { pb: 0 }, overflowX: 'auto' }}>
-          <DeviceTable
-            devices={filteredDevices.slice(currentPage * pageSize, (currentPage + 1) * pageSize)}
-            onAssign={setSelectedDeviceId}
-            onUnassign={id => void handleUnassign(id)}
-            selectedIds={selectedIds}
-            onSelectionChange={setSelectedIds}
-            onDeleteSingle={dev => setSingleDeleteDevice(dev)}
+          <TextField
+            size="small"
+            label="IMEI / Device Name"
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            sx={{ width: { xs: '100%', sm: 260 } }}
+            slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={16} /></InputAdornment> } }}
           />
-          {(loading && firestoreLoading || error) && <Box sx={{ p: 1 }}><ApiFeedback loading={loading && firestoreLoading} error={error} empty={false} emptyMessage="" /></Box>}
-        </CardContent>
-      </Card>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-        <Button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
-        <Typography variant="body2">{currentPage + 1} / {pageCount}</Typography>
-        <Button disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next</Button>
-        <Button onClick={reload} disabled={loading}>Refresh</Button>
-        <Typography variant="body2">Sum {filteredDevices.length} Rows</Typography>
-        <TextField select size="small" label="Rows / Page" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(0) }} sx={{ minWidth: 130 }}>
-          {[20, 50, 100].map(value => <MenuItem key={value} value={value}>{value} Rows/Page</MenuItem>)}
-        </TextField>
+          <TextField select size="small" label="Status" value={status} onChange={event => { setStatus(event.target.value); setPage(0) }} sx={{ minWidth: 180 }}>
+            <MenuItem value="All">All</MenuItem>
+            {[...new Set(devices.map(device => device.status).filter((value): value is string => Boolean(value)))].map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+          </TextField>
+          <Button type="submit" variant="contained">Lookup</Button>
+          <Box className="dv-toolbar-spacer" />
+          {selectedIds.length > 0 && (
+            <Typography variant="body2" sx={{ color: 'text.secondary', fontWeight: 600 }}>
+              {selectedIds.length} selected
+            </Typography>
+          )}
+        </Box>
+
+        <DeviceTable
+          devices={filteredDevices.slice(currentPage * pageSize, (currentPage + 1) * pageSize)}
+          onAssign={setSelectedDeviceId}
+          onUnassign={id => void handleUnassign(id)}
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          onDeleteSingle={dev => setSingleDeleteDevice(dev)}
+        />
+        {(loading && firestoreLoading || error) && <Box sx={{ px: 2.5 }}><ApiFeedback loading={loading && firestoreLoading} error={error} empty={false} emptyMessage="" /></Box>}
+
+        <Box className="dv-footer">
+          <span className="dv-footer-count">Sum {filteredDevices.length} Rows</span>
+          <TextField select size="small" label="Rows / Page" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(0) }} sx={{ minWidth: 150 }}>
+            {[20, 50, 100].map(value => <MenuItem key={value} value={value}>{value} Rows/Page</MenuItem>)}
+          </TextField>
+          <Box className="dv-pager">
+            <Button size="small" color="inherit" startIcon={<ChevronLeft size={16} />} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+            <span className="dv-pager-label">{currentPage + 1} / {pageCount}</span>
+            <Button size="small" color="inherit" endIcon={<ChevronRight size={16} />} disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next</Button>
+          </Box>
+        </Box>
       </Box>
+
       <Dialog open={selectedDeviceId !== null} onClose={() => setSelectedDeviceId(null)} fullWidth maxWidth="sm">
         <DialogTitle>Assign Device</DialogTitle>
         <DialogContent>
@@ -133,7 +211,7 @@ function DeviceManagementPage() {
           >
             {data?.people.map((person) => (
               <MenuItem key={person.id} value={String(person.id)}>
-                {person.full_name} Â· {person.reference_no}
+                {person.full_name} · {person.reference_no}
               </MenuItem>
             ))}
           </TextField>
@@ -143,12 +221,12 @@ function DeviceManagementPage() {
           <Button variant="contained" onClick={() => void handleAssign()} disabled={!selectedPersonId}>Assign</Button>
         </DialogActions>
       </Dialog>
-    
+
       {/* 3.1.5 Bulk Delete Device Confirmation Modal */}
       <Dialog open={bulkDeleteOpen} onClose={() => setBulkDeleteOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700, color: '#dc2626' }}>Bulk Delete Device</DialogTitle>
-        <DialogContent sx={{ pt: 2 }}>
-          <Stack spacing={2}>
+        <DialogTitle>Bulk Delete Device</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 0.5 }}>
             <Alert severity="warning">
               Are you sure you want to remove the <strong>{selectedIds.length}</strong> selected device(s) from the platform? This operation cannot be undone.
             </Alert>
@@ -164,7 +242,7 @@ function DeviceManagementPage() {
             />
           </Stack>
         </DialogContent>
-        <DialogActions sx={{ p: 2 }}>
+        <DialogActions>
           <Button onClick={() => { setBulkDeleteOpen(false); setDeleteConfirmText('') }}>Cancel</Button>
           <Button
             variant="contained"
@@ -185,13 +263,13 @@ function DeviceManagementPage() {
 
       {/* Single Delete Device Confirmation */}
       <Dialog open={Boolean(singleDeleteDevice)} onClose={() => setSingleDeleteDevice(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700, color: '#dc2626' }}>Delete Device</DialogTitle>
-        <DialogContent sx={{ pt: 2 }}>
+        <DialogTitle>Delete Device</DialogTitle>
+        <DialogContent>
           <Typography variant="body2">
-            Are you sure you want to delete device <strong>{singleDeleteDevice?.device_name ?? singleDeleteDevice?.serial_number}</strong> (IMEI: {singleDeleteDevice?.imei})?
+            Are you sure you want to delete device <strong>{singleDeleteDevice?.device_name ?? singleDeleteDevice?.serial_number}</strong> (IMEI: <Box component="span" className="dv-mono">{singleDeleteDevice?.imei}</Box>)?
           </Typography>
         </DialogContent>
-        <DialogActions sx={{ p: 2 }}>
+        <DialogActions>
           <Button onClick={() => setSingleDeleteDevice(null)}>Cancel</Button>
           <Button
             variant="contained"
@@ -206,7 +284,7 @@ function DeviceManagementPage() {
           </Button>
         </DialogActions>
       </Dialog>
-</Stack>
+    </Box>
   )
 }
 

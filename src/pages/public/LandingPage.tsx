@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import LandingMap from './LandingMap';
 import HeroMapCard from './HeroMapCard';
@@ -6,129 +6,126 @@ import PoweredByFooter from '../../components/common/PoweredByFooter';
 import { subscribeToDevices } from '../../lib/firebase';
 import type { Device } from '../../services/api';
 import './LandingPage.css';
+import './landing-v2.css';
 
-const navItems = [
-  ['Solutions', '#solutions'],
-  ['Devices', '#devices'],
-  ['Live GPS Map', '#live-map'],
-  ['Services', '#services'],
-  ['Platform & API', '#platform'],
+/* ─── Content ──────────────────────────────────────────────────────────────── */
+
+const navItems: Array<[string, string]> = [
+  ['Platform', '#platform'],
+  ['Device', '#device'],
+  ['Live map', '#live-map'],
+  ['Use cases', '#use-cases'],
+  ['How it works', '#how-it-works'],
   ['FAQ', '#faq'],
 ];
 
-const capabilities = [
-  {
-    icon: '🛡️',
-    title: 'Dual-Circuit Anti-Tamper',
-    description: 'Internal conductive & optical fiber mesh. Severing or unfastening triggers emergency dispatch alarms in < 2 seconds.',
-    tag: 'Hardware Core',
-  },
-  {
-    icon: '🛰️',
-    title: 'Quad-Layer Hybrid GPS',
-    description: 'Seamless prioritized fallback across GPS, BeiDou, indoor Wi-Fi 5 MAC sniffing, and 4G LBS cell triangulation.',
-    tag: 'Precision ±3.5m',
-  },
-  {
-    icon: '🔋',
-    title: 'Zero-Removal Wrist Charging',
-    description: '830 mAh internal lithium cell + 1,200 mAh quick-snap mobile charging dock. Charge on-the-wrist without breaking custody.',
-    tag: '96h Standby',
-  },
-  {
-    icon: '❤️',
-    title: 'Continuous Biometrics',
-    description: 'Medical-grade optical PPG heart rate, core body temperature, SpO2 blood oxygen, fall detection, and 808s sleep analysis.',
-    tag: 'Vital Telemetry',
-  },
-  {
-    icon: '📞',
-    title: 'Two-Way Voice Whitelist',
-    description: 'Up to 15 authorized numbers (PHL), silent ambient audio monitoring (CALL), and Unicode UTF-16 push text messaging.',
-    tag: '4G LTE Comms',
-  },
-  {
-    icon: '⚖️',
-    title: 'Court-Admissible Evidence',
-    description: 'Unalterable forensic trajectory reports, digital SHA-256 fingerprinting, and automated PDF/CSV compliance exports.',
-    tag: 'Judicial Certified',
-  },
+type IconName =
+  | 'arrow' | 'menu' | 'close' | 'check' | 'shield' | 'satellite' | 'battery' | 'heart'
+  | 'phone' | 'scale' | 'map' | 'bell' | 'route' | 'lock' | 'cpu' | 'plus' | 'login';
+
+const capabilities: Array<{ icon: IconName; title: string; text: string; tag: string }> = [
+  { icon: 'shield', title: 'Dual-circuit anti-tamper', text: 'Conductive and optical continuity loop in the strap. Cutting or unfastening it raises an alarm in under 2 seconds.', tag: 'Hardware' },
+  { icon: 'satellite', title: 'Hybrid positioning', text: 'Prioritised fallback across GPS, BeiDou, Wi-Fi BSSID and 4G cell positioning, indoors and out.', tag: '±3.5 m accuracy' },
+  { icon: 'battery', title: 'Charge without removal', text: '830 mAh internal cell plus a 1,200 mAh snap-on power bank, so custody is never broken to recharge.', tag: '96 h standby' },
+  { icon: 'heart', title: 'Continuous vitals', text: 'Heart rate, body temperature, SpO₂, fall detection and sleep analysis, streamed with every check-in.', tag: 'Biometrics' },
+  { icon: 'phone', title: 'Two-way voice', text: 'Up to 15 whitelisted numbers, silent ambient monitoring and text messaging straight to the wrist.', tag: '4G LTE' },
+  { icon: 'scale', title: 'Court-ready evidence', text: 'Tamper-evident trajectory reports with timestamps, audit trails and PDF / CSV exports.', tag: 'Compliance' },
 ];
 
-const services = [
-  {
-    title: 'Judicial Parole & Probation',
-    badge: 'CORRECTIONS',
-    desc: 'Cost-effective community-based alternative to incarceration. Enforces curfews, dwell zones, and authorized workplace corridors with automated breach logs.',
-    points: ['Real-time inclusion perimeter enforcement', 'Automated violation escalation logs', 'Direct officer two-way voice check-in']
-  },
-  {
-    title: 'Pre-Trial Bail & House Arrest',
-    badge: 'LAW ENFORCEMENT',
-    desc: 'Mitigates flight risk and prevents victim harassment. Enforces stay-away exclusion zones around airports, borders, and victim residences.',
-    points: ['Immediate CR on-demand GPS polling', 'Exclusion zone breach alarms in < 2s', 'Tamper-evident mechanical locking clasp']
-  },
-  {
-    title: 'Dementia & Alzheimer\'s Protection',
-    badge: 'HEALTHCARE',
-    desc: 'Non-removable wristband designed for memory care facilities and vulnerable wanderers. Prevents patients from removing their tracking bracelet.',
-    points: ['Snap-on charger avoids patient agitation', 'Core temperature & violent fall impact alerts', 'Wandering exit sirens to nursing stations']
-  },
-  {
-    title: 'Secure Transit & Hospital Escorts',
-    badge: 'SECURITY ESCORT',
-    desc: 'Engineered for high-risk prisoners undergoing treatment at public medical facilities, inter-prison transfers, or judicial courtroom appearances.',
-    points: ['Cut-strap alarm with sound siren on dispatch', 'Multi-carrier 4G LTE cellular coverage', 'Encrypted CAD emergency webhook broadcast']
-  }
+const platformFeatures: Array<{ icon: IconName; title: string; text: string }> = [
+  { icon: 'map', title: 'Live monitoring', text: 'Every band on one map with verified fixes, movement trails and last-known positions.' },
+  { icon: 'route', title: 'Geofences & approved routes', text: 'Inclusion and exclusion zones, planned journeys and automatic route-deviation detection.' },
+  { icon: 'bell', title: 'Real-time alerts', text: 'Tamper, zone breach, deviation, stop and low-battery alerts with sound and desktop notifications.' },
 ];
 
-const steps = [
-  ['01', 'Install & Lock', 'Bracelet is fitted on wearer wrist and secured with tamper-evident micro-screws and conductive loop clasp.'],
-  ['02', 'Multi-Layer Fix', 'Watch acquires high-precision coordinates using GPS, BeiDou, indoor Wi-Fi sniffing, or 4G LTE cell towers.'],
-  ['03', 'Cellular Stream', 'Telemetry streams securely to cloud socket gateway with end-to-end encrypted protocol v2.1.'],
-  ['04', 'Cloud Dispatch', 'FastAPI backend processes GPS coordinates, biometrics, and verifies inclusion/exclusion geofence rules.'],
-  ['05', 'Judicial Action', 'Supervising officers review live alerts, dispatch field teams, or generate court-admissible audit packets.'],
+const useCases = [
+  { badge: 'Corrections', title: 'Parole & probation', text: 'A cost-effective alternative to custody that enforces curfews, zones and work corridors.', points: ['Inclusion perimeter enforcement', 'Automatic violation logs', 'Two-way officer check-ins'] },
+  { badge: 'Law enforcement', title: 'Pre-trial bail & house arrest', text: 'Reduces flight risk and protects victims with stay-away exclusion zones.', points: ['On-demand location polling', 'Breach alarms in under 2 s', 'Tamper-evident locking clasp'] },
+  { badge: 'Healthcare', title: 'Dementia & memory care', text: 'A non-removable band for residents at risk of wandering, with gentle on-wrist charging.', points: ['Snap-on charging, no removal', 'Fall and temperature alerts', 'Exit alerts to nursing stations'] },
+  { badge: 'Secure transport', title: 'Hospital & court escorts', text: 'Supervision for high-risk transfers, treatment visits and courtroom appearances.', points: ['Cut-strap siren and dispatch', 'Multi-carrier 4G coverage', 'Encrypted CAD webhooks'] },
 ];
 
-type IconName = 'arrow' | 'pin' | 'shield' | 'menu' | 'close' | 'check' | 'play' | 'external' | 'refresh';
+const steps: Array<[string, string, string]> = [
+  ['01', 'Fit & lock', 'The band is fitted and sealed with tamper-evident screws and a conductive clasp.'],
+  ['02', 'Locate', 'It acquires a fix from GPS, BeiDou, Wi-Fi or 4G cell towers, whichever is best.'],
+  ['03', 'Stream', 'Telemetry streams to the cloud gateway over an encrypted connection.'],
+  ['04', 'Evaluate', 'The platform checks every fix against geofences, routes and tamper rules.'],
+  ['05', 'Act', 'Officers see live alerts, dispatch teams or export court-ready reports.'],
+];
 
-function Icon({ name, size = 20, className = '' }: {
-  name: IconName;
-  size?: number;
-  className?: string;
-}) {
-  const paths: Record<IconName, React.ReactNode> = {
+const specs: Array<[string, string]> = [
+  ['Battery', '830 mAh internal + 1,200 mAh snap-on power bank'],
+  ['Positioning', 'GPS · BeiDou · GLONASS · Wi-Fi BSSID · 4G LTE cell'],
+  ['Tamper detection', 'Dual micro-screws + conductive & optical strap loop'],
+  ['Communication', 'Speaker / mic, 10–15 whitelist numbers, SMS'],
+  ['Display', '1.4" colour touch screen'],
+  ['Protection', 'IP68 submersible'],
+];
+
+const faqs: Array<[string, string]> = [
+  ['How does the band prevent removal?', 'The strap carries conductive and optical continuity loops and is locked with tamper-evident screws. Cutting or unfastening it sends an alert to dispatch in under 2 seconds.'],
+  ['How is it charged without taking it off?', 'A 1,200 mAh power bank snaps onto the band on the wrist. The wearer can move and sleep normally while it charges, so custody is never broken.'],
+  ['What happens indoors where GPS is weak?', 'The band falls back to Wi-Fi BSSID positioning (up to 5 nearby access points) and 4G multi-cell positioning, so it keeps locating inside buildings, malls and tunnels.'],
+  ['Are tracking records admissible in court?', 'The platform produces evidence reports with unaltered timestamps, location breadcrumbs, officer audit trails and digital fingerprints, exportable as PDF or CSV.'],
+];
+
+/* ─── Small building blocks ────────────────────────────────────────────────── */
+
+function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  const paths: Record<IconName, ReactNode> = {
     arrow: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
-    pin: <><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></>,
-    shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></>,
-    menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
-    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+    menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+    close: <path d="m6 6 12 12M18 6 6 18" />,
     check: <path d="m5 12 4 4L19 6" />,
-    play: <><circle cx="12" cy="12" r="9" /><path d="m10 8 6 4-6 4z" /></>,
-    external: <><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></>,
-    refresh: <><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" /></>
+    shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></>,
+    satellite: <><path d="m13 7 4-4 4 4-4 4" /><path d="m7 13-4 4 4 4 4-4" /><path d="m9 9 6 6" /><path d="M14 4 4 14" /><path d="M20 10 10 20" /></>,
+    battery: <><rect x="2" y="7" width="17" height="10" rx="2" /><path d="M22 11v2" /><path d="M6 11v2M9 11v2M12 11v2" /></>,
+    heart: <path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z" />,
+    phone: <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2Z" />,
+    scale: <><path d="M12 3v18" /><path d="M5 21h14" /><path d="m5 7 7-2 7 2" /><path d="M2 14 5 7l3 7a3 3 0 0 1-6 0Z" /><path d="m16 14 3-7 3 7a3 3 0 0 1-6 0Z" /></>,
+    map: <><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Z" /><path d="M9 3v15M15 6v15" /></>,
+    bell: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></>,
+    route: <><circle cx="6" cy="19" r="3" /><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" /><circle cx="18" cy="5" r="3" /></>,
+    lock: <><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
+    cpu: <><rect x="5" y="5" width="14" height="14" rx="2" /><rect x="9" y="9" width="6" height="6" /><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" /></>,
+    plus: <path d="M12 5v14M5 12h14" />,
+    login: <><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="m10 17 5-5-5-5" /><path d="M15 12H3" /></>,
   };
   return (
-    <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none"
-      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-      aria-hidden="true">{paths[name]}</svg>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name]}
+    </svg>
   );
 }
 
-function Brand({ light = false }) {
+function Brand({ onDark = false }: { onDark?: boolean }) {
   return (
-    <a className={`brand${light ? ' brand-light' : ''}`} href="#home" aria-label="TrackGuard 360 home">
-      <img
-        className="brand-logo"
-        src={light ? '/trackguard360-logo-light.svg' : '/trackguard360-logo.svg'}
-        alt="TrackGuard 360 GPS & Monitoring"
-      />
+    <a className={`lp-brand${onDark ? ' is-dark' : ''}`} href="#home" aria-label="TrackGuard 360 home">
+      <img src="/trackguard360-mark.svg" alt="" />
+      <span>
+        <b>TrackGuard<em>360</em></b>
+        <small>GPS &amp; Monitoring</small>
+      </span>
     </a>
   );
 }
 
+function SectionHead({ eyebrow, title, text, center = false }: { eyebrow: string; title: ReactNode; text?: string; center?: boolean }) {
+  return (
+    <div className={`lp-section-head${center ? ' is-center' : ''}`}>
+      <span className="lp-eyebrow">{eyebrow}</span>
+      <h2>{title}</h2>
+      {text && <p>{text}</p>}
+    </div>
+  );
+}
+
+/* ─── Page ─────────────────────────────────────────────────────────────────── */
+
 function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [firstDevice, setFirstDevice] = useState<Device | null>(null);
   const [fleetCounts, setFleetCounts] = useState({ total: 0, online: 0 });
 
@@ -136,445 +133,399 @@ function LandingPage() {
     const unsubscribe = subscribeToDevices(
       (deviceList) => {
         const onlineCount = deviceList.filter(
-          d => d.status === 'active' || d.status === 'online' || (d as any).connection_status === 'online'
+          d => d.status === 'active' || d.status === 'online' || (d as Device & { connection_status?: string }).connection_status === 'online'
         ).length;
         setFleetCounts({ total: deviceList.length, online: onlineCount });
         const located = deviceList.filter(d => d.last_latitude != null && d.last_longitude != null);
         setFirstDevice(located[0] ?? deviceList[0] ?? null);
       },
       () => {
-        // Fallback to REST API if Firestore listener cannot connect
+        // Fallback to the REST API if the Firestore listener cannot connect.
         fetch('/api/v1/devices')
           .then(res => res.json())
           .then(data => {
-            const list = Array.isArray(data) ? data : (data.value || []);
-            const onlineCount = list.filter((x: any) => x.connection_status === 'online' || x.status === 'active').length;
+            const list: Array<Device & { connection_status?: string }> = Array.isArray(data) ? data : (data.value || []);
+            const onlineCount = list.filter(x => x.connection_status === 'online' || x.status === 'active').length;
             setFleetCounts({ total: list.length, online: onlineCount });
-            if (list.length > 0) {
-              setFirstDevice(list[0]);
-            }
+            if (list.length > 0) setFirstDevice(list[0]);
           })
           .catch(() => {});
       }
     );
-
-    return () => {
-      unsubscribe();
-    };
+    return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const deviceExtras = firstDevice as (Device & { wearer_name?: string; heart_rate_bpm?: number; steps?: number }) | null;
 
   return (
-    <div className="landing-page">
-      <a className="skip-link" href="#main">Skip to content</a>
+    <div className="landing-page lp">
+      <a className="lp-skip" href="#main">Skip to content</a>
 
-      {/* Top Strategic Navigation Header */}
-      <header className="site-header">
-        <div className="nav-wrap">
+      {/* ── Header ── */}
+      <header className={`lp-header${scrolled ? ' is-scrolled' : ''}`}>
+        <div className="lp-container lp-header-inner">
           <Brand />
 
-          <button className="mobile-menu" type="button" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
-            <Icon name={menuOpen ? 'close' : 'menu'} />
-          </button>
-
-          <nav className={`main-nav${menuOpen ? ' nav-open' : ''}`} aria-label="Main navigation">
+          <nav className={`lp-nav${menuOpen ? ' is-open' : ''}`} aria-label="Main navigation">
             {navItems.map(([label, href]) => (
               <a key={label} href={href} onClick={() => setMenuOpen(false)}>{label}</a>
             ))}
-
-
-
-            <a className="nav-cta" href="#solutions" onClick={() => setMenuOpen(false)}>
-              Explore Solutions <Icon name="arrow" size={15} />
-            </a>
-            <Link className="nav-login-btn" to="/admin/login" onClick={() => setMenuOpen(false)}>
-              Officer Login
-            </Link>
+            <div className="lp-nav-actions">
+              <Link className="lp-btn lp-btn--primary" to="/admin/login" onClick={() => setMenuOpen(false)}>
+                <Icon name="login" size={16} /> Officer login
+              </Link>
+            </div>
           </nav>
+
+          <button
+            className="lp-menu-btn"
+            type="button"
+            aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(open => !open)}
+          >
+            <Icon name={menuOpen ? 'close' : 'menu'} size={22} />
+          </button>
         </div>
       </header>
 
       <main id="main">
-        {/* Hero Section */}
-        <section className="hero" id="home">
-          <div className="hero-glow" />
-          <div className="container hero-layout">
-            <div className="hero-copy">
-              <div className="eyebrow eyebrow-light">
-                <span className="eyebrow-line" /> CERTIFIED 4G LTE IoT OFFENDER  &amp; CUSTODY SUPERVISION
-              </div>
-
-              <h1>Continuous Custody.<br /><span>Zero Tampering.</span></h1>
-
-              <p className="hero-description">
-                The enterprise standard in electronic offender monitoring and secure parole enforcement.
-                Powered by the <strong>TrackGuard 360 C05 4G Non-Removable GPS Tracking Bracelet</strong> with
-                dual-circuit optical cut detection, quad-layer hybrid positioning, and continuous biometric vital signs.
+        {/* ── Hero ── */}
+        <section className="lp-hero" id="home">
+          <div className="lp-hero-bg" aria-hidden="true" />
+          <div className="lp-container lp-hero-grid">
+            <div className="lp-hero-copy">
+              <span className="lp-pill">
+                <span className="lp-pill-dot" /> 4G LTE electronic custody monitoring
+              </span>
+              <h1>
+                Continuous custody.
+                <span>Zero tampering.</span>
+              </h1>
+              <p className="lp-hero-lead">
+                TrackGuard 360 combines a non-removable 4G GPS band with a real-time supervision
+                platform, giving agencies live location, tamper alerts and court-ready evidence
+                in one place.
               </p>
-
-
+              <div className="lp-hero-ctas">
+                <Link className="lp-btn lp-btn--primary lp-btn--lg" to="/admin/login">
+                  Open officer portal <Icon name="arrow" size={18} />
+                </Link>
+                <a className="lp-btn lp-btn--outline-light lp-btn--lg" href="#how-it-works">
+                  See how it works
+                </a>
+              </div>
+              <ul className="lp-hero-proof">
+                <li><Icon name="check" size={16} /> Tamper alerts in &lt; 2 s</li>
+                <li><Icon name="check" size={16} /> IP68 waterproof</li>
+                <li><Icon name="check" size={16} /> Court-ready reports</li>
+              </ul>
             </div>
 
-            {/* Tactical Watch Visual Stage */}
-            <div className="hero-visual">
-              <div className="hero-visual-orb" />
-
+            <div className="lp-hero-visual">
               <HeroMapCard
                 lat={firstDevice?.last_latitude ?? null}
                 lon={firstDevice?.last_longitude ?? null}
-                wearer={firstDevice?.device_name || (firstDevice as any)?.wearer_name || null}
+                wearer={firstDevice?.device_name || deviceExtras?.wearer_name || null}
                 caseNumber={null}
                 deviceId={firstDevice?.imei || firstDevice?.serial_number || null}
                 battery={firstDevice?.battery_pct ?? null}
-                heartRate={(firstDevice as any)?.heart_rate_bpm ?? firstDevice?.heart_rate ?? null}
-                steps={(firstDevice as any)?.steps ?? firstDevice?.step_counter ?? null}
+                heartRate={deviceExtras?.heart_rate_bpm ?? firstDevice?.heart_rate ?? null}
+                steps={deviceExtras?.steps ?? firstDevice?.step_counter ?? null}
                 isOnline={firstDevice ? (firstDevice.status === 'active' || firstDevice.status === 'online') : false}
               />
-
-
             </div>
           </div>
 
-          <div className="hero-bottom container">
-            <span>OFFICIAL TRACKGUARD 360 C05 HARDWARE INTEGRATION</span>
-            <div>
-              <i></i> Quad GPS+BDS+WiFi+LBS
-              <i></i> MNYD Protocol v2.1
-              <i></i> AES-256 Encrypted
-              <i></i> Court Certified
-            </div>
-          </div>
-        </section>
-
-        {/* Live Telemetry KPI Ticker Strip */}
-        <section className="kpi-ticker-section">
-          <div className="container kpi-ticker-grid">
-            <div className="kpi-cell">
-              <span className="kpi-num">{fleetCounts.total > 0 ? fleetCounts.total.toLocaleString() : 'Live'}</span>
-              <span className="kpi-meta">SUPERVISED BANDS IN FLEET</span>
-            </div>
-            <div className="kpi-cell">
-              <span className="kpi-num">&lt; 2.0s</span>
-              <span className="kpi-meta">INSTANT CUT ALERT TRANSMISSION</span>
-            </div>
-            <div className="kpi-cell">
-              <span className="kpi-num">IP68</span>
-              <span className="kpi-meta">SUBMERSIBLE WATERPROOF RATING</span>
-            </div>
-            <div className="kpi-cell">
-              <span className="kpi-num">99.99%</span>
-              <span className="kpi-meta">ENTERPRISE CLOUD UPTIME SLA</span>
-            </div>
-          </div>
-        </section>
-
-        {/* Interactive OpenStreetMap Section */}
-        <section className="section live-map-section" id="live-map">
-          <div className="container">
-            <div className="section-heading">
+          {/* Stats band */}
+          <div className="lp-container">
+            <dl className="lp-stats">
               <div>
-                <div className="eyebrow"><span className="eyebrow-line" /> OPENSTREETMAP LEAFLET INTEGRATION</div>
-                <h2>Interactive Real-Time<br />GPS Tracking Map.</h2>
+                <dt>Supervised bands</dt>
+                <dd>{fleetCounts.total > 0 ? fleetCounts.total.toLocaleString() : 'Live'}</dd>
               </div>
-              <p className="section-subtitle-text">
-                Enterprise OpenStreetMap Leaflet integration with multi-constellation satellite telemetry, dynamic inclusion perimeters, and active vital signs monitoring.
-              </p>
-            </div>
-
-            {/* Embedded Leaflet Map Component */}
-            <LandingMap />
-          </div>
-        </section>
-
-        {/* Capabilities Section */}
-        <section className="section capabilities-section" id="solutions">
-          <div className="container">
-            <div className="section-heading">
               <div>
-                <div className="eyebrow"><span className="eyebrow-line" /> PATIENT &amp; OFFENDER ACCOUNTABILITY</div>
-                <h2>Core Architectural<br />Capabilities.</h2>
+                <dt>Tamper alert time</dt>
+                <dd>&lt; 2 s</dd>
               </div>
-              <p className="section-subtitle-text">
-                Designed to eliminate evasion vulnerabilities, false positives, and equipment downtime in high-risk environments.
-              </p>
-            </div>
-
-            <div className="capabilities-grid">
-              {capabilities.map((c) => (
-                <div key={c.title} className="cap-card">
-                  <div className="cap-icon-box">{c.icon}</div>
-                  <div className="cap-badge mono">{c.tag}</div>
-                  <h3 className="cap-title">{c.title}</h3>
-                  <p className="cap-desc">{c.description}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* C05 Hardware Architecture Section */}
-        <section className="section hardware-section" id="devices">
-          <div className="container hardware-layout">
-            <div className="hardware-info-col">
-              <div className="eyebrow"><span className="eyebrow-line" /> TRACKGUARD 360 HARDWARE PROFILE</div>
-              <h2>TrackGuard 360 C05 4G Tamper-Proof<br />Tracking Bracelet.</h2>
-              <p>
-                Engineered by TrackGuard 360 specifically for criminal justice parole,
-                court-ordered electronic monitoring, dementia wandering safeguards, and hospital prisoner transfers.
-              </p>
-
-              <div className="hw-specs-grid">
-                <div className="hw-spec-item">
-                  <strong>Dual Battery Architecture</strong>
-                  <span>830 mAh internal + 1,200 mAh snap-on mobile power bank (charge on wrist 24/7)</span>
-                </div>
-                <div className="hw-spec-item">
-                  <strong>Quad Positioning Modes</strong>
-                  <span>GPS + BeiDou + GLONASS + 5-BSSID Wi-Fi Sniffing + 4G LTE Cell Triangulation</span>
-                </div>
-                <div className="hw-spec-item">
-                  <strong>Tamper Detection Hardware</strong>
-                  <span>Dual mechanical screws + internal conductive &amp; optical fiber continuity loop</span>
-                </div>
-                <div className="hw-spec-item">
-                  <strong>Two-Way Voice &amp; Messaging</strong>
-                  <span>Built-in speaker/mic, 10–15 whitelist numbers (PHL), silent monitor (CALL), Unicode SMS</span>
-                </div>
-              </div>
-
-
-            </div>
-
-            <div className="hardware-visual-col">
-              <div className="hw-diagram-card">
-                <div className="diagram-header">
-                  <span className="mono text-xs">C05 PHYSICAL INTERFACE (V2.0)</span>
-                  <span className="badge-ip68">IP68 WATERPROOF</span>
-                </div>
-
-                <div className="diagram-body">
-                  <div className="spec-callout callout-screen">
-                    <span className="callout-point"></span>
-                    <div>
-                      <b>1.4" Color Touch Display</b>
-                      <small>Shows battery, 4G LTE, BLE, and tamper lock status</small>
-                    </div>
-                  </div>
-
-                  <div className="spec-callout callout-screws">
-                    <span className="callout-point"></span>
-                    <div>
-                      <b>Tamper-Evident Micro-Screws</b>
-                      <small>Requires proprietary torque key for installation &amp; release</small>
-                    </div>
-                  </div>
-
-                  <div className="spec-callout callout-dock">
-                    <span className="callout-point"></span>
-                    <div>
-                      <b>1,200 mAh Magnetic Power Bank</b>
-                      <small>Clips onto wristband for uninterrupted continuous tracking</small>
-                    </div>
-                  </div>
-
-                  <div className="spec-callout callout-sensor">
-                    <span className="callout-point"></span>
-                    <div>
-                      <b>PPG Biometric &amp; Temp Sensor</b>
-                      <small>Verifies live human contact &amp; detects violent impacts/falls</small>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Operational Services Section */}
-        <section className="section services-section" id="services">
-          <div className="container">
-            <div className="section-heading">
               <div>
-                <div className="eyebrow"><span className="eyebrow-line" /> PURPOSE-BUILT DEPLOYMENT SECTORS</div>
-                <h2>Mission-Critical Services<br />&amp; Use Cases.</h2>
+                <dt>Waterproof rating</dt>
+                <dd>IP68</dd>
               </div>
-              <p className="section-subtitle-text">
-                Deployed across correctional departments, sheriff offices, state rehabilitation agencies, and geriatric healthcare networks.
-              </p>
-            </div>
-
-            <div className="services-grid">
-              {services.map((s) => (
-                <div key={s.title} className="service-card">
-                  <div className="service-top">
-                    <span className="service-badge mono">{s.badge}</span>
-                  </div>
-                  <h3 className="service-title">{s.title}</h3>
-                  <p className="service-desc">{s.desc}</p>
-                  <ul className="service-points">
-                    {s.points.map((pt, i) => (
-                      <li key={i}><Icon name="check" size={14} /> {pt}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
+              <div>
+                <dt>Platform uptime</dt>
+                <dd>99.99%</dd>
+              </div>
+            </dl>
           </div>
         </section>
 
-        {/* Workflow Section */}
-        <section className="workflow-section" id="how-it-works">
-          <div className="container">
-            <div className="workflow-heading">
-              <div className="eyebrow"><span className="eyebrow-line" /> PROTOCOL &amp; DISPATCH LIFECYCLE</div>
-              <h2>From Physical Strap<br />to Judicial Decision.</h2>
-              <p>How the TrackGuard 360 C05 bracelet integrates seamlessly with cloud dispatch and supervisory field officers.</p>
-            </div>
+        {/* ── Sectors strip ── */}
+        <section className="lp-sectors" aria-label="Sectors served">
+          <div className="lp-container lp-sectors-inner">
+            <span>Trusted across</span>
+            <ul>
+              <li>Corrections &amp; probation</li>
+              <li>Law enforcement</li>
+              <li>Courts &amp; pre-trial services</li>
+              <li>Memory care</li>
+              <li>Secure transport</li>
+            </ul>
+          </div>
+        </section>
 
-            <div className="steps-track">
-              {steps.map(([number, title, text], index) => (
-                <article className="step" key={number}>
-                  <div className="step-marker">
-                    <span>{number}</span>
-                    {index < steps.length - 1 && <i />}
-                  </div>
-                  <h3>{title}</h3>
-                  <p>{text}</p>
+        {/* ── Platform ── */}
+        <section className="lp-section" id="platform">
+          <div className="lp-container">
+            <SectionHead
+              eyebrow="Platform"
+              title={<>Everything officers need,<br />on one screen.</>}
+              text="A supervision console built for control rooms: see every wearer, every zone and every alert as it happens."
+            />
+            <div className="lp-feature-row">
+              {platformFeatures.map(feature => (
+                <article key={feature.title} className="lp-feature">
+                  <span className="lp-icon-tile"><Icon name={feature.icon} size={22} /></span>
+                  <h3>{feature.title}</h3>
+                  <p>{feature.text}</p>
                 </article>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Platform & API Architecture */}
-        <section className="section platform-section" id="platform">
-          <div className="container platform-layout">
-            <div className="platform-info">
-              <div className="eyebrow"><span className="eyebrow-line" /> ENTERPRISE BACKEND ARCHITECTURE</div>
-              <h2>High-Throughput FastAPI &amp;<br />Raw Socket Gateway.</h2>
-              <p>
-                Directly connects with law enforcement dispatch CAD systems, court databases, and agency records
-                via high-performance asynchronous REST endpoints and Google Firebase cloud synchronization.
-              </p>
-
-              <div className="api-highlights-list">
-                <div className="api-highlight-item">
-                  <strong>REST API Service:</strong>
-                  <code>https://api.trackin360.com/v1/</code>
-                </div>
-                <div className="api-highlight-item">
-                  <strong>Cellular Hardware Receiver:</strong>
-                  <code>Encrypted Cellular Ingestion Gateway (Secure TLS)</code>
-                </div>
-                <div className="api-highlight-item">
-                  <strong>Supported Protocol Commands:</strong>
-                  <code>Real-Time Polling, Dynamic Intervals, Remote Diagnostics, Geofence Sync</code>
-                </div>
-              </div>
-
-
-            </div>
-
-            <div className="platform-terminal">
-              <div className="terminal-header">
-                <span className="dot red"></span>
-                <span className="dot yellow"></span>
-                <span className="dot green"></span>
-                <span className="mono text-xs">TELEMETRY INGESTION DISPATCHER</span>
-              </div>
-              <div className="terminal-content mono">
-                <div className="text-muted">// Active raw telemetry packet stream:</div>
-                <div className="text-cyan">[TRK360*UNIT-084*PING] &rarr; ACK</div>
-                <div className="text-emerald">[TRK360*UNIT-084*LOCATION: SECURE / LOCKED]</div>
-                <div className="text-white">&gt; Ingestion Status: ACTIVE (Encrypted TLS)</div>
-                <div className="text-emerald">&gt; Biometric Telemetry: NORMAL (72 BPM | 36.6°C)</div>
-                <div className="text-cyan">&gt; Firebase Sync: COMPLIANT</div>
-              </div>
+        {/* ── Capabilities ── */}
+        <section className="lp-section lp-section--muted" id="capabilities">
+          <div className="lp-container">
+            <SectionHead
+              eyebrow="Capabilities"
+              title={<>Built to remove every<br />evasion route.</>}
+              text="Hardware and software designed together to eliminate tampering, blind spots and downtime in high-risk supervision."
+            />
+            <div className="lp-card-grid">
+              {capabilities.map(item => (
+                <article key={item.title} className="lp-card">
+                  <div className="lp-card-top">
+                    <span className="lp-icon-tile"><Icon name={item.icon} size={22} /></span>
+                    <span className="lp-tag">{item.tag}</span>
+                  </div>
+                  <h3>{item.title}</h3>
+                  <p>{item.text}</p>
+                </article>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* Frequently Asked Questions */}
-        <section className="section faq-section" id="faq">
-          <div className="container faq-layout">
-            <div className="faq-intro">
-              <div className="eyebrow"><span className="eyebrow-line" /> ANSWERS FOR SUPERVISING AGENCIES</div>
-              <h2>Frequently Asked<br />Questions.</h2>
-              <p>Technical and legal answers regarding device deployment, battery management, and anti-tamper mechanics.</p>
-              <Link className="text-link" to="/admin/login">Access Officer Portal &rarr;</Link>
-            </div>
-
-            <div className="faq-list">
-              <details>
-                <summary>How does the C05 watch prevent wearers from removing it? <span>+</span></summary>
-                <p>The C05 bracelet uses a dual-circuit security system: high-tensile silicone strap embedded with conductive and optical continuity tracing, locked by mechanical tamper-evident screws. Severing or unfastening transmits an alert to dispatch in &lt; 2 seconds.</p>
-              </details>
-
-              <details>
-                <summary>How is the watch charged without removing it from the wrist? <span>+</span></summary>
-                <p>The system includes a 1,200 mAh snap-on mobile power bank dock that clips directly onto the watch on the wearer's wrist. The wearer can walk and sleep freely during charging without violating custody.</p>
-              </details>
-
-              <details>
-                <summary>What positioning technology is used indoors where GPS is unavailable? <span>+</span></summary>
-                <p>The C05 watch automatically falls back to Wi-Fi BSSID sniffing (capturing up to 5 nearby Wi-Fi MAC addresses) and LBS multi-cell triangulation, locating wearers inside shopping malls, tunnels, and residential complexes.</p>
-              </details>
-
-              <details>
-                <summary>Are tracking logs admissible in court hearings? <span>+</span></summary>
-                <p>Yes. The platform generates court-admissible forensic evidence packets with unalterable timestamps, GPS coordinate breadcrumbs, officer audit ledgers, and digital SHA-256 fingerprinting.</p>
-              </details>
+        {/* ── Live map ── */}
+        <section className="lp-section" id="live-map">
+          <div className="lp-container">
+            <SectionHead
+              center
+              eyebrow="Live map"
+              title="Real-time GPS tracking you can trust."
+              text="Verified fixes, last-known positions and movement trails on an interactive OpenStreetMap view."
+            />
+            <div className="lp-map-frame">
+              <LandingMap />
             </div>
           </div>
         </section>
 
+        {/* ── Device ── */}
+        <section className="lp-section lp-section--dark" id="device">
+          <div className="lp-container lp-device-grid">
+            <div>
+              <SectionHead
+                eyebrow="Device"
+                title={<>The C05 4G tamper-proof<br />tracking band.</>}
+                text="Engineered for parole, court-ordered monitoring, memory care and secure transfers."
+              />
+              <dl className="lp-spec-list">
+                {specs.map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div className="lp-device-visual" aria-hidden="true">
+              <div className="lp-watch">
+                <div className="lp-watch-strap lp-watch-strap--top" />
+                <div className="lp-watch-face">
+                  <span className="lp-watch-time">09:41</span>
+                  <span className="lp-watch-status"><Icon name="lock" size={12} /> Locked · 4G</span>
+                  <span className="lp-watch-batt"><i style={{ width: '84%' }} /></span>
+                </div>
+                <div className="lp-watch-strap lp-watch-strap--bottom" />
+              </div>
+              <ul className="lp-callouts">
+                <li><Icon name="cpu" size={16} /> 1.4" colour touch display</li>
+                <li><Icon name="lock" size={16} /> Tamper-evident micro-screws</li>
+                <li><Icon name="battery" size={16} /> Magnetic snap-on power bank</li>
+                <li><Icon name="heart" size={16} /> PPG vitals &amp; skin-contact sensor</li>
+              </ul>
+            </div>
+          </div>
+        </section>
 
+        {/* ── Use cases ── */}
+        <section className="lp-section" id="use-cases">
+          <div className="lp-container">
+            <SectionHead
+              eyebrow="Use cases"
+              title={<>Purpose-built for<br />mission-critical supervision.</>}
+              text="Deployed by correctional departments, courts, police and care networks."
+            />
+            <div className="lp-usecase-grid">
+              {useCases.map(item => (
+                <article key={item.title} className="lp-usecase">
+                  <span className="lp-tag lp-tag--soft">{item.badge}</span>
+                  <h3>{item.title}</h3>
+                  <p>{item.text}</p>
+                  <ul>
+                    {item.points.map(point => (
+                      <li key={point}><Icon name="check" size={15} /> {point}</li>
+                    ))}
+                  </ul>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
 
+        {/* ── How it works ── */}
+        <section className="lp-section lp-section--muted" id="how-it-works">
+          <div className="lp-container">
+            <SectionHead
+              center
+              eyebrow="How it works"
+              title="From the wrist to a decision in seconds."
+            />
+            <ol className="lp-steps">
+              {steps.map(([number, title, text]) => (
+                <li key={number}>
+                  <span className="lp-step-num">{number}</span>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* ── Integration ── */}
+        <section className="lp-section" id="integration">
+          <div className="lp-container lp-split">
+            <div>
+              <SectionHead
+                eyebrow="Integration"
+                title={<>Connects to the systems<br />you already run.</>}
+                text="REST APIs and webhooks link TrackGuard 360 with dispatch CAD, court databases and agency records."
+              />
+              <ul className="lp-check-list">
+                <li><Icon name="check" size={16} /> Asynchronous REST API with secure TLS</li>
+                <li><Icon name="check" size={16} /> Encrypted cellular ingestion gateway</li>
+                <li><Icon name="check" size={16} /> Remote commands: polling, intervals, diagnostics, geofence sync</li>
+                <li><Icon name="check" size={16} /> Real-time cloud sync for live dashboards</li>
+              </ul>
+            </div>
+            <div className="lp-terminal" aria-label="Example telemetry stream">
+              <div className="lp-terminal-bar">
+                <span /><span /><span />
+                <b>telemetry-stream</b>
+              </div>
+              <pre>
+                <code>
+                  <span className="t-muted">{'// live ingestion'}</span>{'\n'}
+                  <span className="t-cyan">{'[TRK360*UNIT-084*PING]'}</span>{' → ACK\n'}
+                  <span className="t-green">{'[TRK360*UNIT-084*LOCATION] SECURE · LOCKED'}</span>{'\n'}
+                  {'> ingestion   '}<span className="t-green">ACTIVE (TLS)</span>{'\n'}
+                  {'> vitals      '}<span className="t-green">72 BPM · 36.6 °C</span>{'\n'}
+                  {'> cloud sync  '}<span className="t-cyan">OK</span>
+                </code>
+              </pre>
+            </div>
+          </div>
+        </section>
+
+        {/* ── FAQ ── */}
+        <section className="lp-section lp-section--muted" id="faq">
+          <div className="lp-container lp-faq-grid">
+            <SectionHead
+              eyebrow="FAQ"
+              title="Questions from supervising agencies."
+              text="Device deployment, charging, positioning and evidence."
+            />
+            <div className="lp-faq">
+              {faqs.map(([question, answer], index) => (
+                <details key={question} open={index === 0}>
+                  <summary>
+                    {question}
+                    <span className="lp-faq-icon"><Icon name="plus" size={18} /></span>
+                  </summary>
+                  <p>{answer}</p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ── CTA ── */}
+        <section className="lp-cta" id="contact">
+          <div className="lp-container lp-cta-inner">
+            <div>
+              <h2>Ready to supervise with confidence?</h2>
+              <p>Sign in to the officer portal, or talk to us about deploying TrackGuard 360 in your agency.</p>
+            </div>
+            <div className="lp-cta-actions">
+              <Link className="lp-btn lp-btn--white lp-btn--lg" to="/admin/login">
+                Officer login <Icon name="arrow" size={18} />
+              </Link>
+              <a className="lp-btn lp-btn--outline-light lp-btn--lg" href="#faq">Read the FAQ</a>
+            </div>
+          </div>
+        </section>
       </main>
 
-      {/* Enterprise Footer */}
-      <footer className="site-footer">
-        <div className="container">
-          <div className="footer-main">
-            <div className="footer-brand">
-              <Brand light />
-              <p>
-                Continuous electronic custody monitoring &amp; judicial supervision platforms.
-                Integrating the TrackGuard 360 C05 4G Tamper-Proof Smartwatch with enterprise cloud dispatch.
-              </p>
-              <span className="footer-disclaimer">
-                Complies with judicial chain-of-custody and high-security corrections standards.
-              </span>
+      {/* ── Footer ── */}
+      <footer className="lp-footer">
+        <div className="lp-container">
+          <div className="lp-footer-grid">
+            <div className="lp-footer-brand">
+              <Brand onDark />
+              <p>Electronic custody monitoring and supervision, built around the TrackGuard 360 C05 4G tamper-proof band.</p>
             </div>
-
-            <div className="footer-column">
-              <b>Navigation</b>
-              <a href="#solutions">Solutions</a>
-              <a href="#devices">C05 Hardware Specs</a>
-              <a href="#live-map">Interactive Map</a>
-              <a href="#services">Services</a>
-              <a href="#platform">Platform Architecture</a>
+            <div>
+              <b>Product</b>
+              <a href="#platform">Platform</a>
+              <a href="#capabilities">Capabilities</a>
+              <a href="#device">Device</a>
+              <a href="#live-map">Live map</a>
             </div>
-
-            <div className="footer-column">
-              <b>Platform &amp; System</b>
-              <a href="#platform">Architecture</a>
-              <a href="#how-it-works">How It Works</a>
-              <a href="#faq">Technical FAQ</a>
+            <div>
+              <b>Solutions</b>
+              <a href="#use-cases">Use cases</a>
+              <a href="#how-it-works">How it works</a>
+              <a href="#integration">Integration</a>
             </div>
-
-            <div className="footer-column">
-              <b>Deployment</b>
-              <p>TrackGuard 360 Electronic Monitoring Systems</p>
-              <p className="footer-disclaimer">Global Hardware OEM & ODM Solutions.</p>
+            <div>
+              <b>Support</b>
+              <a href="#faq">FAQ</a>
+              <Link to="/admin/login">Officer login</Link>
             </div>
           </div>
-
-          <div className="footer-bottom">
-            <span>&copy; {new Date().getFullYear()} TrackGuard 360 Electronic Monitoring Solutions. All rights reserved.</span>
-            <span>MNYD Protocol v2.1 &bull; IP68 Submersible &bull; AES-256 Encrypted</span>
-            <span className="footer-concept">Production Enterprise Release</span>
+          <div className="lp-footer-bottom">
+            <span>&copy; {new Date().getFullYear()} TrackGuard 360. All rights reserved.</span>
+            <span>IP68 · AES-256 encrypted · Court-ready reporting</span>
           </div>
         </div>
         <PoweredByFooter />

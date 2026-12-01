@@ -22,6 +22,7 @@ import {
   listAlerts,
 } from '../../services/api'
 import Sidebar from './Sidebar'
+import TopNav from './TopNav'
 import PoweredByFooter from '../common/PoweredByFooter'
 import {
   enableAlertAudio,
@@ -31,6 +32,7 @@ import {
   setAlertAudioEnabled,
   subscribeToAlertAudioSetting,
 } from '../../utils/alertSounds'
+import { assetAlertTitle, assetAlertType, isAssetInfoType } from '../../utils/assetAlerts'
 import './appshell.css'
 
 type LiveEvent = Record<string, unknown>
@@ -100,6 +102,10 @@ const NON_ALERT_EVENT_TYPES = new Set([
 
 /** Journey start / end notifications: informational, dismissed locally (no backend alert record). */
 function canonicalLifecycleType(event: LiveEvent): string {
+  const asset = assetAlertType(event)
+  // "Asset at Destination" is the same moment as the backend's DESTINATION_ARRIVAL broadcast.
+  if (asset === 'ASSET_AT_DESTINATION') return 'JOURNEY_COMPLETED'
+  if (isAssetInfoType(asset)) return asset
   const type = liveEventType(event)
   if (type === 'JOURNEY_STARTED' || type === 'JOURNEY_START') return 'JOURNEY_STARTED'
   if (['JOURNEY_COMPLETED', 'JOURNEY_ENDED', 'JOURNEY_END', 'DESTINATION_ARRIVAL'].includes(type)) return 'JOURNEY_COMPLETED'
@@ -119,6 +125,7 @@ function isGeofenceEvent(event: LiveEvent): boolean {
 function isJourneyMonitoringEvent(event: LiveEvent): boolean {
   const type = liveEventString(event, 'event_type', 'alert_type', 'type').toUpperCase()
   return type.includes('JOURNEY') ||
+    type.startsWith('ASSET_') ||
     type.includes('ROUTE_DEVIATION') ||
     type.includes('ROUTE_REJOINED') ||
     type.includes('DESTINATION_ARRIVAL') ||
@@ -168,6 +175,33 @@ function liveEventIds(event: LiveEvent): Set<string> {
 function liveEventTime(event: LiveEvent): number {
   const parsed = Date.parse(liveEventString(event, 'event_time', 'timestamp', 'created_at'))
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** OS-level notification for alarm-grade alerts (only if the operator granted permission). */
+function showDesktopNotification(event: LiveEvent): void {
+  try {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    const type = liveEventType(event)
+    const alarm = requiresAlarm(event)
+    const title = assetAlertTitle(assetAlertType(event))
+      ?? (isGeofenceEvent(event)
+        ? geofenceAlarmTitle(event).toLowerCase().replace(/^\w/, c => c.toUpperCase())
+        : liveEventString(event, 'title') || 'Monitoring alert')
+    const device = liveEventString(event, 'device_name', 'device_id', 'imei')
+    const notification = new Notification(`TrackGuard360 · ${title}`, {
+      body: [device && `Device ${device}`, liveEventString(event, 'message')].filter(Boolean).join(' — '),
+      tag: `${liveEventString(event, 'device_id', 'imei')}:${type}`,
+      // Alarms stay on screen until clicked; status updates close on their own.
+      requireInteraction: alarm,
+      icon: '/trackguard360-mark.svg',
+    })
+    notification.onclick = () => {
+      window.focus()
+      notification.close()
+    }
+  } catch {
+    // Notifications are best-effort; the in-app popup and siren still fire.
+  }
 }
 
 function geofenceAlarmTitle(event: LiveEvent): string {
@@ -280,9 +314,23 @@ export default function AppShell() {
       Math.abs(liveEventTime(current) - liveEventTime(event)) < 5 * 60 * 1000)
     if (matchesCurrent || sameIncident) {
       ids.forEach(id => geofenceAlarmIdsRef.current.add(id))
+      // A page-detected alert (no backend ID) is upgraded in place to the backend's record for the
+      // same incident, so "Acknowledge" acts on the real alert. The siren keeps running uninterrupted.
+      if (current && current.client_detected === true && event.client_detected !== true &&
+        liveEventString(event, 'alert_id', 'id') !== '') {
+        geofenceAlarmEventRef.current = event
+        setGeofenceAlarm(event)
+      }
       return
     }
     if (current && liveEventTime(event) && liveEventTime(event) < liveEventTime(current)) return
+    // A status update (asset in transit, journey started, ...) never replaces an open alarm popup
+    // or silences its siren: it is announced by desktop notification and chime only.
+    if (current && !isJourneyLifecycleEvent(current) && isJourneyLifecycleEvent(event)) {
+      showDesktopNotification(event)
+      if (alarmEnabledRef.current) playAlertSound(liveEventString(event, 'severity') || 'INFO')
+      return
+    }
 
     stopAlertAlarm()
     geofenceAlarmIdRef.current = eventId
@@ -291,6 +339,7 @@ export default function AppShell() {
     silencedGeofenceAlarmIds.current.delete(eventId)
     setGeofenceAckError('')
     setGeofenceAlarm(event)
+    if (requiresAlarm(event) || isJourneyLifecycleEvent(event)) showDesktopNotification(event)
     if (!alarmEnabledRef.current) return
     if (requiresAlarm(event)) {
       startAlertAlarm(liveEventString(event, 'severity') || 'CRITICAL')
@@ -307,7 +356,12 @@ export default function AppShell() {
       if (detail) activateGeofenceAlarm(detail)
     }
     window.addEventListener('trackguard:journey-lifecycle', handleLifecycle)
-    return () => window.removeEventListener('trackguard:journey-lifecycle', handleLifecycle)
+    // Alerts detected on a page before the backend confirms them (e.g. live route deviation).
+    window.addEventListener('trackguard:client-monitoring-alert', handleLifecycle)
+    return () => {
+      window.removeEventListener('trackguard:journey-lifecycle', handleLifecycle)
+      window.removeEventListener('trackguard:client-monitoring-alert', handleLifecycle)
+    }
   }, [activateGeofenceAlarm])
 
   /** Polled lists are newest-first; activate oldest → newest so the latest incident stays on screen. */
@@ -492,6 +546,10 @@ export default function AppShell() {
       await enableAlertAudio()
       setAlertAudioEnabled(true)
       setAlarmEnabled(true)
+      // Ask once (inside this click) so critical alerts can also raise a desktop notification.
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        void Notification.requestPermission().catch(() => {})
+      }
       if (
         geofenceAlarm &&
         liveEventId(geofenceAlarm) !== '' &&
@@ -515,6 +573,13 @@ export default function AppShell() {
 
   const acknowledgeGeofenceViolation = async () => {
     if (!geofenceAlarm) return
+    // Page-detected alert with no backend record yet: acknowledge locally (silence + dismiss).
+    if (geofenceAlarm.client_detected === true && liveEventString(geofenceAlarm, 'alert_id', 'id') === '') {
+      const localId = liveEventId(geofenceAlarm)
+      if (localId) silencedGeofenceAlarmIds.current.add(localId)
+      clearGeofenceAlarm()
+      return
+    }
     const alertId = liveEventString(geofenceAlarm, 'alert_id', 'id', 'event_id')
     if (!alertId) {
       setGeofenceAckError('This event has no backend alert ID to acknowledge.')
@@ -540,7 +605,7 @@ export default function AppShell() {
   // Derive readable page title
   const getPageTitle = () => {
     const p = location.pathname
-    if (p.includes('/admin/dashboard')) return 'Enterprise Dashboard'
+    if (p.includes('/admin/dashboard')) return 'Dashboard'
     if (p.includes('/admin/device-management')) return 'Device Management'
     if (p.includes('/admin/location-history') || p.includes('/admin/journeys') || p.includes('/admin/route-map')) return 'Location History & Route Tracking'
     if (p.includes('/admin/monitoring-center') || p.includes('/admin/live-people')) return 'Monitoring Center'
@@ -568,6 +633,14 @@ export default function AppShell() {
   if (geofenceAlarmFenceId) geofenceMapParams.set('geofence', geofenceAlarmFenceId)
   const journeyAlarmId = geofenceAlarm ? liveEventString(geofenceAlarm, 'journey_id') : ''
   const geofenceAlarmIsLifecycle = geofenceAlarm ? isJourneyLifecycleEvent(geofenceAlarm) : false
+  const geofenceAlarmAssetType = geofenceAlarm ? assetAlertType(geofenceAlarm) : ''
+  const geofenceAlarmTone: 'success' | 'info' | 'warning' | 'error' = !geofenceAlarmIsLifecycle
+    ? 'error'
+    : geofenceAlarmAssetType === 'ASSET_LEFT_DESTINATION'
+      ? 'warning'
+      : ['ASSET_AT_ORIGIN', 'ASSET_LEFT_ORIGIN', 'ASSET_IN_TRANSIT'].includes(geofenceAlarmAssetType)
+        ? 'info'
+        : 'success'
   const geofenceMapHref = isGeofenceEvent(geofenceAlarm ?? {})
     ? `/admin/geofences${geofenceMapParams.size ? `?${geofenceMapParams.toString()}` : ''}`
     : `/admin/location-history${geofenceAlarmDeviceId ? `?device=${encodeURIComponent(geofenceAlarmDeviceId)}` : ''}${journeyAlarmId ? `${geofenceAlarmDeviceId ? '&' : '?'}journey=${encodeURIComponent(journeyAlarmId)}` : ''}`
@@ -598,12 +671,25 @@ export default function AppShell() {
               <Menu size={22} />
             </button>
 
+            {/* Desktop: brand logo (the sidebar is hidden, so the logo lives here) */}
+            <Link to="/admin/dashboard" className="header-brand" aria-label="TrackGuard 360 home">
+              <img src="/trackguard360-mark.svg" alt="" className="header-brand-mark" />
+              <span className="header-brand-text">
+                <span className="header-brand-name">TrackGuard<span>360</span></span>
+                <span className="header-brand-tag">GPS &amp; Monitoring</span>
+              </span>
+            </Link>
+
+            {/* Tablet / phone: breadcrumb (navigation is in the slide-out menu) */}
             <div className="header-breadcrumb-wrap">
               <span className="breadcrumb-sub">Platform</span>
               <span className="breadcrumb-sep">/</span>
               <h1 className="header-page-title">{getPageTitle()}</h1>
             </div>
           </div>
+
+          {/* Desktop: main navigation in the header */}
+          <TopNav alertCount={alertCount} />
 
           <div className="header-right">
             {/* Live System Status Pill */}
@@ -717,14 +803,15 @@ export default function AppShell() {
       {geofenceAlarm && (
         <Box sx={{ position: 'fixed', top: 88, right: 20, zIndex: 1600, width: { xs: 'calc(100vw - 32px)', sm: 460 } }}>
           <MuiAlert
-            severity={geofenceAlarmIsLifecycle ? 'success' : 'error'}
+            severity={geofenceAlarmTone}
             variant="filled"
             sx={{ alignItems: 'flex-start', boxShadow: 6 }}
           >
             <AlertTitle sx={{ fontWeight: 800 }}>
               {isGeofenceEvent(geofenceAlarm)
                 ? geofenceAlarmTitle(geofenceAlarm)
-                : canonicalLifecycleType(geofenceAlarm) === 'JOURNEY_STARTED'
+                : assetAlertTitle(assetAlertType(geofenceAlarm))?.toUpperCase()
+                  ?? canonicalLifecycleType(geofenceAlarm) === 'JOURNEY_STARTED'
                   ? 'JOURNEY STARTED'
                   : canonicalLifecycleType(geofenceAlarm) === 'JOURNEY_COMPLETED'
                     ? 'JOURNEY COMPLETED'

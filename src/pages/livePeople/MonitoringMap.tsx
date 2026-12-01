@@ -24,13 +24,15 @@ type MovementPoint = { lat: number; lng: number }
 type VerifiedMovementPoint = MovementPoint & { recordedAt: string; source: string }
 type MovementSegment = MovementPoint[]
 
-export default function MonitoringMap({ devices, selectedId, showNames, aggregate, provider, mapStyle, onSelectedLocationChange }: {
+export default function MonitoringMap({ devices, selectedId, showNames, aggregate, provider, mapStyle, onSelectedLocationChange, focusRequest = 0 }: {
   devices: Device[]
   selectedId: number | string | null
   showNames: boolean
   aggregate: boolean
   provider: string
   mapStyle: OpenStreetMapStyle
+  /** Increment to pan/zoom the map onto the selected device. */
+  focusRequest?: number
   onSelectedLocationChange?: (location: {
     deviceKey: string
     latitude: number
@@ -46,6 +48,7 @@ export default function MonitoringMap({ devices, selectedId, showNames, aggregat
   const movementLines = useRef<google.maps.Polyline[]>([])
   const movementDots = useRef<google.maps.Marker[]>([])
   const lastCenteredSelectionRef = useRef<string | null>(null)
+  const previousFocusRequest = useRef(focusRequest)
   const selectedGpsTimestampRef = useRef<{ deviceKey: string; timestamp: number } | null>(null)
   const [error, setError] = useState('')
   const [mapVersion, setMapVersion] = useState(0)
@@ -468,11 +471,26 @@ export default function MonitoringMap({ devices, selectedId, showNames, aggregat
     lastReportedDevices,
     movementSegments,
   ])
+  // "Focus device" for the Google provider (the OSM view handles it itself).
+  useEffect(() => {
+    const map = googleMap.current
+    if (!map || focusRequest === previousFocusRequest.current) return
+    previousFocusRequest.current = focusRequest
+    const position = selectedFix
+      ? { lat: selectedFix.latitude, lng: selectedFix.longitude }
+      : selectedReportedLocation
+        ? { lat: selectedReportedLocation.latitude, lng: selectedReportedLocation.longitude }
+        : null
+    if (!position) return
+    map.panTo(position)
+    map.setZoom(Math.max(map.getZoom() ?? 0, 16))
+  }, [focusRequest, selectedFix, selectedReportedLocation])
   if (provider === 'google') {
     if (!mapsKey) {
       if (!hasCoords) {
-        return <Box sx={{ height: '100%', minHeight: 520, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#f8fafc', color: '#64748b' }}>
-          No GPS Location Available
+        return <Box className="tg-empty" sx={{ height: '100%', minHeight: 520, bgcolor: 'var(--tg-surface-muted)' }}>
+          <span className="tg-empty-title">No GPS Location Available</span>
+          <span className="tg-empty-text">The selected device has not reported usable coordinates yet.</span>
         </Box>
       }
       return <Box sx={{ height: '100%', minHeight: 520, position: 'relative' }}>
@@ -484,7 +502,7 @@ export default function MonitoringMap({ devices, selectedId, showNames, aggregat
           loading="lazy"
           sx={{ width: '100%', height: '100%', minHeight: 520, border: 0, display: 'block' }}
         />
-        <Alert severity="info" sx={{ position: 'absolute', left: 12, bottom: 12, maxWidth: 430, boxShadow: 2 }}>
+        <Alert severity="info" sx={{ position: 'absolute', left: 12, bottom: 12, right: { xs: 12, sm: 'auto' }, maxWidth: 430, boxShadow: 'var(--tg-shadow-md)' }}>
           {focusIsLastKnown
             ? 'Showing Last Reported Location — Unverified. No live GPS fix is currently available; this position may be outdated. '
             : ''}
@@ -511,7 +529,7 @@ export default function MonitoringMap({ devices, selectedId, showNames, aggregat
         )}
       </Box>
     }
-    return <Box sx={{ height: '100%', position: 'relative' }}><Box ref={container} sx={{ height: '100%' }} />{error && <Typography role="alert" sx={{ position: 'absolute', top: 10, left: 10, bgcolor: 'white', p: 1 }}>{error}</Typography>}{selectedKey && (gpsRouteStatus === 'unavailable' || gpsRouteStatus === 'history-sync' || gpsRouteStatus === 'unavailable-history-sync') && <Alert severity="warning" sx={{ position: 'absolute', left: 12, bottom: 12, maxWidth: 430 }}>{(gpsRouteStatus === 'history-sync' || gpsRouteStatus === 'unavailable-history-sync') && 'A current verified GPS fix is not available. Historical tracks are in Device Management Tracking and Playback. '}{(gpsRouteStatus === 'unavailable' || gpsRouteStatus === 'unavailable-history-sync') && (selectedIsLastKnown ? (selectedReportedLocation ? 'GPS No Fix — Showing Last Reported Location — Unverified; this position may be outdated. ' : 'No live GPS fix is available. Showing the last verified location. ') : !selectedLocatedDevice && !selectedReportedLocation ? 'No GPS Location Available for this device. ' : 'No fresh verified GPS fix is available. Historical tracks are in Device Management Tracking and Playback. ')}Only fresh verified points received while Monitoring Center is open are traced.</Alert>}</Box>
+    return <Box sx={{ height: '100%', position: 'relative' }}><Box ref={container} sx={{ height: '100%' }} />{error && <Typography role="alert" className="mc-overlay mc-overlay--warning" sx={{ top: 14, left: 14 }}>{error}</Typography>}{selectedKey && (gpsRouteStatus === 'unavailable' || gpsRouteStatus === 'history-sync' || gpsRouteStatus === 'unavailable-history-sync') && <Alert severity="warning" sx={{ position: 'absolute', left: 12, bottom: 12, maxWidth: 430 }}>{(gpsRouteStatus === 'history-sync' || gpsRouteStatus === 'unavailable-history-sync') && 'A current verified GPS fix is not available. Historical tracks are in Device Management Tracking and Playback. '}{(gpsRouteStatus === 'unavailable' || gpsRouteStatus === 'unavailable-history-sync') && (selectedIsLastKnown ? (selectedReportedLocation ? 'GPS No Fix — Showing Last Reported Location — Unverified; this position may be outdated. ' : 'No live GPS fix is available. Showing the last verified location. ') : !selectedLocatedDevice && !selectedReportedLocation ? 'No GPS Location Available for this device. ' : 'No fresh verified GPS fix is available. Historical tracks are in Device Management Tracking and Playback. ')}Only fresh verified points received while Monitoring Center is open are traced.</Alert>}</Box>
   }
-  return <OpenStreetMapView devices={displayDevices} selectedId={selectedId} showNames={showNames} aggregate={aggregate} mapStyle={mapStyle} movementSegments={movementSegments} gpsRouteStatus={selectedKey ? gpsRouteStatus : null} />
+  return <OpenStreetMapView devices={displayDevices} selectedId={selectedId} showNames={showNames} aggregate={aggregate} mapStyle={mapStyle} movementSegments={movementSegments} gpsRouteStatus={selectedKey ? gpsRouteStatus : null} focusRequest={focusRequest} />
 }

@@ -19,6 +19,7 @@ import {
   type LastReportedGpsLocation,
 } from './gpsNormalization'
 import { getJsonContentTypeError } from './apiResponse'
+import { isDeviceOnline } from '../utils/deviceOnline'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '/api/v1').replace(/\/+$/, '')
 const HAS_API_SERVER_PROXY = import.meta.env.VITE_API_SERVER_PROXY === 'true'
@@ -664,13 +665,8 @@ function normaliseDevice(d: any, idx: number): Device {
       : latestBloodPressure
   )
   const sleepValue = firstValue(d.sleep, latest.sleep)
-  const isOnline =
-    d.online === true ||
-    d.is_online === true ||
-    d.is_active === true ||
-    String(d.status ?? '').toLowerCase() === 'online' ||
-    String(d.status ?? '').toLowerCase() === 'active' ||
-    String(d.connection_status ?? '').toLowerCase() === 'online'
+  // is_active means "record enabled", not connected — see utils/deviceOnline.ts.
+  const isOnline = isDeviceOnline(d)
 
   const rawStatus = isOnline ? 'online' : (d.status ? String(d.status).toLowerCase() : 'offline')
   const lat = d.last_latitude ?? d.latitude ?? latestLocation.latitude ?? latestLocation.lat ??

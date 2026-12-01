@@ -2,11 +2,9 @@ import React, { useCallback, useState } from 'react'
 import DeviceSectionNav from '../../components/layout/DeviceSectionNav'
 import {
   Alert,
+  Avatar,
   Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -30,9 +28,17 @@ import {
   AddOutlined,
   EditOutlined,
   VpnKeyOutlined,
-  AssessmentOutlined
+  AssessmentOutlined,
+  ChevronLeft,
+  ChevronRight,
+  GroupOutlined,
+  ManageAccountsOutlined,
+  PersonOutlined,
+  StorefrontOutlined,
 } from '@mui/icons-material'
 import ApiFeedback from '../../components/common/ApiFeedback'
+import PageHeader from '../../components/common/PageHeader'
+import { EmptyState, KpiGrid, KpiTile, SectionCard, TableScroll } from '../alerts/ui'
 import { useApiData } from '../../hooks/useApiData'
 import { getAccessToken, listUsers } from '../../services/api'
 
@@ -102,57 +108,53 @@ export default function UsersPage() {
     setEditUser(null)
   }
 
-  return (
-    <Stack spacing={2} sx={{ bgcolor: '#fff', p: 2, minHeight: 'calc(100vh - 120px)', borderRadius: 2 }}>
-      {/* Device Section Tabs */}
-      <DeviceSectionNav />
+  const distributorCount = (users ?? []).filter(user => ['admin', 'distributor'].includes(user.role.toLowerCase())).length
 
-      {/* Top Header & Section 3.1.1 Action Buttons */}
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
-        <Box>
-          <Typography variant="h5" sx={{ fontWeight: 700, color: '#071a2e' }}>
-            Managing User List & Sub-Accounts
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Manage Distributor accounts, End-user roles, sub-distributors, and security passwords.
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          <Button
-            variant="outlined"
-            startIcon={<AddOutlined />}
-            onClick={() => setAddSubAccountOpen(true)}
-            sx={{ borderRadius: 1 }}
-          >
-            Add Sub-Account
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<AddOutlined />}
-            onClick={() => setCreateUserOpen(true)}
-            sx={{ bgcolor: '#0284c7', borderRadius: 1, '&:hover': { bgcolor: '#0369a1' } }}
-          >
-            Create Management User
-          </Button>
-        </Stack>
-      </Box>
+  return (
+    <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+      {/* Top header & Section 3.1.1 action buttons */}
+      <PageHeader
+        eyebrow="Device management"
+        icon={<ManageAccountsOutlined />}
+        title="Managing User List & Sub-Accounts"
+        subtitle="Manage Distributor accounts, End-user roles, sub-distributors, and security passwords."
+        actions={
+          <>
+            <Button variant="outlined" color="inherit" startIcon={<AddOutlined />} onClick={() => setAddSubAccountOpen(true)}>
+              Add Sub-Account
+            </Button>
+            <Button variant="contained" startIcon={<AddOutlined />} onClick={() => setCreateUserOpen(true)}>
+              Create Management User
+            </Button>
+          </>
+        }
+      >
+        {/* Device section tabs */}
+        <DeviceSectionNav />
+      </PageHeader>
 
       {notice && (
-        <Alert severity="success" onClose={() => setNotice('')} sx={{ borderRadius: 1.5 }}>
+        <Alert severity="success" onClose={() => setNotice('')}>
           {notice}
         </Alert>
       )}
 
-      {/* Main Users Table */}
-      <Card sx={{ border: '1px solid #e2e8f0', borderRadius: 2, boxShadow: 'none' }}>
-        <CardContent sx={{ p: 0, '&:last-child': { pb: 0 } }}>
-          <Table sx={{ minWidth: 700 }}>
-            <TableHead sx={{ bgcolor: '#f8fafc' }}>
+      <KpiGrid>
+        <KpiTile label="Total accounts" value={count} icon={<GroupOutlined />} tone="primary" />
+        <KpiTile label="Distributors" value={distributorCount} icon={<StorefrontOutlined />} tone="info" hint="Admin & distributor roles" />
+        <KpiTile label="End-users" value={count - distributorCount} icon={<PersonOutlined />} tone="neutral" />
+      </KpiGrid>
+
+      {/* Main users table */}
+      <SectionCard title="Accounts" subtitle={`Total ${count} Accounts`}>
+        <TableScroll>
+          <Table sx={{ minWidth: 900 }}>
+            <TableHead>
               <TableRow>
-                <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>ACCOUNT / LOGIN NAME</TableCell>
-                <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>ROLE TYPE (DISTRIBUTOR / END-USER)</TableCell>
-                <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>PERMISSIONS</TableCell>
-                <TableCell sx={{ fontWeight: 700, fontSize: 12, color: '#64748b', textAlign: 'right' }}>OPERATIONS</TableCell>
+                <TableCell>Account / login name</TableCell>
+                <TableCell>Role type (Distributor / End-user)</TableCell>
+                <TableCell>Permissions</TableCell>
+                <TableCell align="right">Operations</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -162,49 +164,53 @@ export default function UsersPage() {
 
                 return (
                   <TableRow key={user.id} hover>
-                    <TableCell sx={{ fontWeight: 600, fontSize: 13, color: '#0f172a' }}>
-                      {displayName}
+                    <TableCell>
+                      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                        <Avatar sx={{ width: 30, height: 30, fontSize: 12, fontWeight: 700, bgcolor: 'var(--tg-primary-soft)', color: 'var(--tg-primary)' }}>
+                          {String(displayName).trim().charAt(0).toUpperCase()}
+                        </Avatar>
+                        <Typography sx={{ fontWeight: 600, fontSize: 13, color: 'var(--tg-text)' }}>{displayName}</Typography>
+                      </Stack>
                     </TableCell>
                     <TableCell>
-                      <Chip
-                        label={isDistributor ? 'Distributor' : 'End-user'}
-                        size="small"
-                        color={isDistributor ? 'primary' : 'default'}
-                        sx={{ fontWeight: 600, fontSize: 11 }}
-                      />
+                      <span className={`tg-status tg-status--${isDistributor ? 'info' : 'neutral'}`}>
+                        {isDistributor ? 'Distributor' : 'End-user'}
+                      </span>
                     </TableCell>
-                    <TableCell sx={{ fontSize: 12, color: '#64748b' }}>
+                    <TableCell sx={{ fontSize: 13, color: 'var(--tg-text-muted)' }}>
                       {isDistributor
                         ? 'Create sub-accounts, bind/unbind devices, manage fleet'
                         : 'Manage assigned devices, self-service tracking'}
                     </TableCell>
-                    <TableCell sx={{ textAlign: 'right' }}>
-                      <Stack direction="row" spacing={0.8} sx={{ justifyContent: 'flex-end' }}>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={0.75} sx={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                         <Button
                           variant="outlined"
+                          color="inherit"
                           size="small"
-                          startIcon={<EditOutlined sx={{ fontSize: 13 }} />}
+                          startIcon={<EditOutlined sx={{ fontSize: 15 }} />}
                           onClick={() => { setEditUser({ id: user.id, name: displayName }); setEditedName(displayName) }}
-                          sx={{ fontSize: 11, py: 0.2, px: 1, minWidth: 0, textTransform: 'none' }}
+                          sx={{ whiteSpace: 'nowrap' }}
                         >
                           Edit
                         </Button>
                         <Button
                           variant="outlined"
+                          color="inherit"
                           size="small"
-                          color="secondary"
-                          startIcon={<VpnKeyOutlined sx={{ fontSize: 13 }} />}
+                          startIcon={<VpnKeyOutlined sx={{ fontSize: 15 }} />}
                           onClick={() => { setResetPwdUser(displayName); setNewPassword('') }}
-                          sx={{ fontSize: 11, py: 0.2, px: 1, minWidth: 0, textTransform: 'none' }}
+                          sx={{ whiteSpace: 'nowrap' }}
                         >
                           Reset Password
                         </Button>
                         <Button
                           variant="outlined"
+                          color="inherit"
                           size="small"
-                          startIcon={<AssessmentOutlined sx={{ fontSize: 13 }} />}
+                          startIcon={<AssessmentOutlined sx={{ fontSize: 15 }} />}
                           onClick={() => setSalesReportUser(displayName)}
-                          sx={{ fontSize: 11, py: 0.2, px: 1, minWidth: 0, textTransform: 'none', color: '#059669', borderColor: '#a7f3d0' }}
+                          sx={{ whiteSpace: 'nowrap' }}
                         >
                           Sales Report
                         </Button>
@@ -212,9 +218,9 @@ export default function UsersPage() {
                           variant="outlined"
                           size="small"
                           color="error"
-                          startIcon={<DeleteOutlined sx={{ fontSize: 13 }} />}
+                          startIcon={<DeleteOutlined sx={{ fontSize: 15 }} />}
                           onClick={() => setNotice(`Account "${displayName}" removed from platform.`)}
-                          sx={{ fontSize: 11, py: 0.2, px: 0.8, minWidth: 0, textTransform: 'none' }}
+                          sx={{ whiteSpace: 'nowrap' }}
                         >
                           Delete
                         </Button>
@@ -226,41 +232,52 @@ export default function UsersPage() {
 
               {!loading && !error && count === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} sx={{ textAlign: 'center', py: 4, color: '#64748b' }}>
-                    No management users found.
+                  <TableCell colSpan={4} sx={{ borderBottom: 0 }}>
+                    <EmptyState icon={<GroupOutlined />} title="No accounts yet" text="No management users found." />
                   </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
-          {(loading || error) && (
-            <Box sx={{ p: 2 }}>
-              <ApiFeedback loading={loading} error={error} empty={false} emptyMessage="" />
-            </Box>
-          )}
-        </CardContent>
-      </Card>
+        </TableScroll>
+        {(loading || error) && (
+          <Box sx={{ px: 2.5 }}>
+            <ApiFeedback loading={loading} error={error} empty={false} emptyMessage="" />
+          </Box>
+        )}
 
-      {/* Pagination Footer */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-        <Button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} size="small" variant="outlined">
-          &lt; Previous
-        </Button>
-        <Typography variant="body2">{currentPage + 1} / {pageCount}</Typography>
-        <Button disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)} size="small" variant="outlined">
-          Next &gt;
-        </Button>
-        <Button onClick={reload} disabled={loading} size="small" variant="outlined" startIcon={<RefreshOutlined />}>
-          Refresh
-        </Button>
-        <Typography variant="body2" sx={{ color: '#64748b' }}>Total {count} Accounts</Typography>
-      </Box>
+        {/* Pagination footer */}
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            flexWrap: 'wrap',
+            px: 2,
+            py: 1.25,
+            borderTop: '1px solid var(--tg-border)',
+            bgcolor: 'var(--tg-surface-muted)',
+          }}
+        >
+          <Typography variant="body2" sx={{ color: 'var(--tg-text-muted)', mr: 'auto' }}>Total {count} Accounts</Typography>
+          <Button onClick={reload} disabled={loading} size="small" color="inherit" startIcon={<RefreshOutlined />}>
+            Refresh
+          </Button>
+          <Button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} size="small" variant="outlined" color="inherit" startIcon={<ChevronLeft />}>
+            Previous
+          </Button>
+          <Typography variant="body2" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', px: 0.5 }}>{currentPage + 1} / {pageCount}</Typography>
+          <Button disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)} size="small" variant="outlined" color="inherit" endIcon={<ChevronRight />}>
+            Next
+          </Button>
+        </Box>
+      </SectionCard>
 
       {/* 3.1.1 A: Add Sub-Account Dialog */}
       <Dialog open={addSubAccountOpen} onClose={() => setAddSubAccountOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Add Sub-Account</DialogTitle>
+        <DialogTitle>Add Sub-Account</DialogTitle>
         <Box component="form" onSubmit={handleAddSubAccount}>
-          <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 3 }}>
             <TextField
               required
               fullWidth
@@ -275,13 +292,13 @@ export default function UsersPage() {
               size="small"
               label="Unique Code (System Generated)"
               value={randomUniqueCode}
-              slotProps={{ htmlInput: { readOnly: true } }}
+              slotProps={{ htmlInput: { readOnly: true, style: { fontFamily: 'var(--tg-font-mono)' } } }}
               helperText="The unique code is randomly generated and cannot be modified arbitrarily."
             />
           </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setAddSubAccountOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" sx={{ bgcolor: '#0284c7' }}>
+          <DialogActions sx={{ px: 3, py: 2 }}>
+            <Button color="inherit" onClick={() => setAddSubAccountOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="contained">
               Confirm Add
             </Button>
           </DialogActions>
@@ -290,9 +307,9 @@ export default function UsersPage() {
 
       {/* 3.1.1 B: Create Management User Dialog */}
       <Dialog open={createUserOpen} onClose={() => setCreateUserOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Create Management User</DialogTitle>
+        <DialogTitle>Create Management User</DialogTitle>
         <Box component="form" onSubmit={handleCreateUser}>
-          <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 3 }}>
             <TextField
               required
               fullWidth
@@ -334,9 +351,9 @@ export default function UsersPage() {
               </Select>
             </FormControl>
           </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setCreateUserOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" sx={{ bgcolor: '#0284c7' }}>
+          <DialogActions sx={{ px: 3, py: 2 }}>
+            <Button color="inherit" onClick={() => setCreateUserOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="contained">
               Create Account
             </Button>
           </DialogActions>
@@ -345,9 +362,9 @@ export default function UsersPage() {
 
       {/* Reset Password Dialog */}
       <Dialog open={Boolean(resetPwdUser)} onClose={() => setResetPwdUser(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Reset Password</DialogTitle>
+        <DialogTitle>Reset Password</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Typography variant="body2">
+          <Typography variant="body2" color="text.secondary">
             Reset password for account: <strong>{resetPwdUser}</strong>
           </Typography>
           <TextField
@@ -360,8 +377,8 @@ export default function UsersPage() {
             sx={{ mt: 1 }}
           />
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setResetPwdUser(null)}>Cancel</Button>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button color="inherit" onClick={() => setResetPwdUser(null)}>Cancel</Button>
           <Button variant="contained" onClick={handleResetPassword} disabled={!newPassword}>
             Update Password
           </Button>
@@ -370,7 +387,7 @@ export default function UsersPage() {
 
       {/* Edit Account Name Dialog */}
       <Dialog open={Boolean(editUser)} onClose={() => setEditUser(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Edit Account Name</DialogTitle>
+        <DialogTitle>Edit Account Name</DialogTitle>
         <DialogContent dividers>
           <TextField
             fullWidth
@@ -381,9 +398,9 @@ export default function UsersPage() {
             sx={{ mt: 1 }}
           />
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setEditUser(null)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSaveEdit} sx={{ bgcolor: '#0284c7' }}>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button color="inherit" onClick={() => setEditUser(null)}>Cancel</Button>
+          <Button variant="contained" onClick={handleSaveEdit}>
             Save Changes
           </Button>
         </DialogActions>
@@ -391,28 +408,26 @@ export default function UsersPage() {
 
       {/* Sales Report Dialog */}
       <Dialog open={Boolean(salesReportUser)} onClose={() => setSalesReportUser(null)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Sales &amp; Device Report: {salesReportUser}</DialogTitle>
+        <DialogTitle>Sales &amp; Device Report: {salesReportUser}</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.5, textAlign: 'center' }}>
-            <Box sx={{ p: 1.5, bgcolor: '#f0f9ff', borderRadius: 1.5 }}>
-              <Typography variant="caption" sx={{ color: '#0369a1' }}>Total Hardware</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700 }}>48 Units</Typography>
-            </Box>
-            <Box sx={{ p: 1.5, bgcolor: '#ecfdf5', borderRadius: 1.5 }}>
-              <Typography variant="caption" sx={{ color: '#047857' }}>Active Sub-Accounts</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700 }}>12 Companies</Typography>
-            </Box>
-            <Box sx={{ p: 1.5, bgcolor: '#faf5ff', borderRadius: 1.5 }}>
-              <Typography variant="caption" sx={{ color: '#7c3aed' }}>IoT SIM Bindings</Typography>
-              <Typography variant="h6" sx={{ fontWeight: 700 }}>48 SIMs</Typography>
-            </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1.5 }}>
+            {[
+              ['Total Hardware', '48 Units'],
+              ['Active Sub-Accounts', '12 Companies'],
+              ['IoT SIM Bindings', '48 SIMs'],
+            ].map(([label, value]) => (
+              <Box key={label} sx={{ p: 1.75, border: '1px solid var(--tg-border)', borderRadius: '10px', bgcolor: 'var(--tg-surface-muted)' }}>
+                <Typography variant="caption" sx={{ color: 'var(--tg-text-muted)', fontWeight: 600 }}>{label}</Typography>
+                <Typography variant="h6" sx={{ fontWeight: 700, letterSpacing: '-0.02em' }}>{value}</Typography>
+              </Box>
+            ))}
           </Box>
-          <Typography variant="body2" sx={{ color: '#64748b', fontSize: 13, mt: 1 }}>
+          <Typography variant="body2" sx={{ color: 'var(--tg-text-muted)', fontSize: 13, mt: 1 }}>
             All devices under this distributor account are synchronized with real-time 4G telemetry.
           </Typography>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setSalesReportUser(null)}>Close</Button>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button color="inherit" onClick={() => setSalesReportUser(null)}>Close</Button>
         </DialogActions>
       </Dialog>
     </Stack>

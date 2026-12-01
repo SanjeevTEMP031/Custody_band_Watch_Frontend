@@ -1,13 +1,83 @@
+/* =========================================================
+   TRACKGUARD 360 — GLOBAL DESIGN TOKENS
+   Shared by the app shell, sidebar and page stylesheets so the
+   whole console uses one palette, one radius scale and one shadow scale.
+   ========================================================= */
+
+:root {
+  /* Surfaces */
+  --tg-canvas: #f4f6f9;
+  --tg-surface: #ffffff;
+  --tg-surface-muted: #f8fafc;
+  --tg-surface-sunken: #f1f4f8;
+
+  /* Borders */
+  --tg-border: #e4e9f0;
+  --tg-border-strong: #d3dbe5;
+  --tg-divider: #eef2f6;
+
+  /* Text */
+  --tg-text: #0f1d2e;
+  --tg-text-secondary: #475569;
+  --tg-text-muted: #6b7a8c;
+  --tg-text-faint: #98a4b3;
+
+  /* Brand */
+  --tg-navy: #071a2e;
+  --tg-primary: #0b7fc7;
+  --tg-primary-hover: #086aa8;
+  --tg-primary-soft: #eaf5fc;
+  --tg-primary-ring: rgba(11, 127, 199, 0.22);
+
+  /* Status */
+  --tg-success: #0f9f6e;
+  --tg-success-soft: #e8f7f0;
+  --tg-success-border: #b9e6d2;
+  --tg-warning: #c27803;
+  --tg-warning-soft: #fdf6e7;
+  --tg-warning-border: #f4dca6;
+  --tg-danger: #d92d20;
+  --tg-danger-soft: #fdeeec;
+  --tg-danger-border: #f6c7c2;
+  --tg-neutral: #8492a6;
+
+  /* Radius */
+  --tg-radius-sm: 6px;
+  --tg-radius-md: 8px;
+  --tg-radius-lg: 12px;
+  --tg-radius-pill: 9999px;
+
+  /* Elevation */
+  --tg-shadow-xs: 0 1px 2px rgba(15, 29, 46, 0.04);
+  --tg-shadow-sm: 0 1px 2px rgba(15, 29, 46, 0.04), 0 1px 3px rgba(15, 29, 46, 0.06);
+  --tg-shadow-md: 0 4px 12px -2px rgba(15, 29, 46, 0.08), 0 2px 4px -2px rgba(15, 29, 46, 0.04);
+  --tg-shadow-lg: 0 16px 32px -8px rgba(15, 29, 46, 0.16), 0 4px 8px -4px rgba(15, 29, 46, 0.06);
+
+  /* Type */
+  --tg-font: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+  --tg-font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+
+  --tg-ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
 html, body, #root {
   margin: 0;
   min-height: 100%;
   width: 100%;
-  font-family: Inter, 'Segoe UI', sans-serif;
+  font-family: var(--tg-font);
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 body {
   min-height: 100vh;
-  background: #f3f6fb;
+  background: var(--tg-canvas);
+  color: var(--tg-text);
+  font-feature-settings: 'cv11', 'ss01';
 }
 
 * {
@@ -21,8 +91,41 @@ a {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
+}
+
+/* Visible, consistent keyboard focus everywhere (mouse clicks are unaffected). */
+:where(a, button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
+  outline: 2px solid var(--tg-primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgba(11, 127, 199, 0.18);
+}
+
+/* Slim, unobtrusive scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c7d0db transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #c7d0db;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #a9b5c3;
 }
 
 #root {
@@ -32,12 +135,22 @@ select {
 .powered-by-purview {
   width: 100%;
   padding: 14px 16px;
-  color: #64748b;
+  color: var(--tg-text-faint);
   font-size: 0.75rem;
   text-align: center;
+  letter-spacing: 0.01em;
 }
 
 .powered-by-purview strong {
-  color: #334155;
-  font-weight: 700;
+  color: var(--tg-text-secondary);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

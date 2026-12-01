@@ -4,9 +4,6 @@ import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   CircularProgress,
   FormControl,
   InputLabel,
@@ -44,6 +41,7 @@ import {
 import { isFreshGpsTimestamp, normalizeVerifiedGpsFix, parseGpsTimestamp } from '../../services/gpsNormalization'
 import { geocode } from './RouteMap'
 import RouteTrackingMap from './RouteTrackingMap'
+import './locationHistory.css'
 
 type RouteChoice = {
   id: string
@@ -645,121 +643,128 @@ export default function JourneyMonitoringPanel({ device }: JourneyMonitoringPane
       : 'Awaiting scheduled departure'
     : null
 
+  const severityTone = (severity: string): string => {
+    const value = severity.toUpperCase()
+    if (['CRITICAL', 'HIGH', 'EMERGENCY', 'SOS'].includes(value)) return 'danger'
+    if (['MEDIUM', 'WARNING', 'MODERATE'].includes(value)) return 'warning'
+    if (['LOW', 'INFO', 'INFORMATIONAL'].includes(value)) return 'info'
+    return 'neutral'
+  }
+
   return (
-    <Card variant="outlined" sx={{ borderColor: '#dbe3ec', borderRadius: 2 }}>
-      <CardContent>
-        <Stack spacing={2}>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-            <Box>
-              <Typography variant="h6" sx={{ fontWeight: 700 }}>Journey Route Monitoring</Typography>
-              <Typography variant="body2" color="text.secondary">
-                Plan and approve a route, then monitor its backend journey, GPS path, schedule, and alerts.
-              </Typography>
-            </Box>
-            <Chip
-              size="small"
-              color={gpsFresh ? 'success' : livePosition ? 'warning' : 'default'}
-              label={gpsFresh ? 'GPS current' : livePosition ? 'GPS stale' : 'GPS unavailable'}
-            />
-          </Box>
+    <section className="tg-card" aria-label="Journey route monitoring">
+      <header className="tg-card-header">
+        <div>
+          <h2 className="tg-card-title">Journey route monitoring</h2>
+          <p className="tg-card-subtitle">
+            Plan and approve a route, then monitor its backend journey, GPS path, schedule, and alerts.
+          </p>
+        </div>
+        <span className={`tg-status tg-status--${gpsFresh ? 'online' : livePosition ? 'warning' : 'neutral'}`}>
+          {gpsFresh ? 'GPS current' : livePosition ? 'GPS stale' : 'GPS unavailable'}
+        </span>
+      </header>
 
-          {!deviceId && <Alert severity="warning">Select a GPS device to plan or monitor a journey.</Alert>}
-          {journeyError && <Alert severity="error">{journeyError}</Alert>}
-          {monitorError && <Alert severity="warning">{monitorError}</Alert>}
-          {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
-
-          <Box component="form" onSubmit={(event) => void findRoutes(event)}>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} useFlexGap sx={{ flexWrap: 'wrap' }}>
-              <TextField
-                size="small"
-                label="Origin"
-                placeholder="Enter an origin"
-                value={origin}
-                onChange={event => setOrigin(event.target.value)}
-                disabled={!deviceId || routeLoading}
-              />
-              <TextField
-                size="small"
-                label="Destination"
-                placeholder="Enter a destination"
-                value={destination}
-                onChange={event => setDestination(event.target.value)}
-                disabled={!deviceId || routeLoading}
-              />
-              <TextField
-                size="small"
-                type="datetime-local"
-                label="Scheduled departure"
-                value={scheduledDeparture}
-                onChange={event => setScheduledDeparture(event.target.value)}
-                slotProps={{ inputLabel: { shrink: true } }}
-                disabled={!deviceId}
-              />
-              <TextField
-                size="small"
-                type="datetime-local"
-                label="Scheduled arrival"
-                value={scheduledArrival}
-                onChange={event => setScheduledArrival(event.target.value)}
-                slotProps={{ inputLabel: { shrink: true } }}
-                disabled={!deviceId}
-              />
-              <Button
-                type="submit"
-                variant="outlined"
-                startIcon={routeLoading ? <CircularProgress size={16} /> : <Navigation size={16} />}
-                disabled={!deviceId || routeLoading}
-                sx={{ textTransform: 'none' }}
-              >
-                Find Routes
-              </Button>
+      <div className="tg-card-body">
+        <Stack spacing={2.5}>
+          {(!deviceId || journeyError || monitorError || error) && (
+            <Stack spacing={1}>
+              {!deviceId && <Alert severity="warning">Select a GPS device to plan or monitor a journey.</Alert>}
+              {journeyError && <Alert severity="error">{journeyError}</Alert>}
+              {monitorError && <Alert severity="warning">{monitorError}</Alert>}
+              {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
             </Stack>
+          )}
+
+          <Box component="form" onSubmit={(event) => void findRoutes(event)} className="jm-form">
+            <TextField
+              size="small"
+              label="Origin"
+              placeholder="Enter an origin"
+              value={origin}
+              onChange={event => setOrigin(event.target.value)}
+              disabled={!deviceId || routeLoading}
+              fullWidth
+            />
+            <TextField
+              size="small"
+              label="Destination"
+              placeholder="Enter a destination"
+              value={destination}
+              onChange={event => setDestination(event.target.value)}
+              disabled={!deviceId || routeLoading}
+              fullWidth
+            />
+            <TextField
+              size="small"
+              type="datetime-local"
+              label="Scheduled departure"
+              value={scheduledDeparture}
+              onChange={event => setScheduledDeparture(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
+              disabled={!deviceId}
+              fullWidth
+            />
+            <TextField
+              size="small"
+              type="datetime-local"
+              label="Scheduled arrival"
+              value={scheduledArrival}
+              onChange={event => setScheduledArrival(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
+              disabled={!deviceId}
+              fullWidth
+            />
+            <Button
+              type="submit"
+              variant="outlined"
+              startIcon={routeLoading ? <CircularProgress size={16} /> : <Navigation size={16} />}
+              disabled={!deviceId || routeLoading}
+              sx={{ height: 40, whiteSpace: 'nowrap' }}
+            >
+              Find routes
+            </Button>
           </Box>
 
           {routeChoices.length > 0 && (
             <Stack spacing={1}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Select an alternative route</Typography>
-              {routeChoices.map(route => (
-                <Box
-                  key={route.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setSelectedRouteId(route.id)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' || event.key === ' ') setSelectedRouteId(route.id)
-                  }}
-                  sx={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 1,
-                    border: '1px solid',
-                    borderColor: selectedRouteId === route.id ? '#2563eb' : '#e2e8f0',
-                    bgcolor: selectedRouteId === route.id ? '#eff6ff' : '#fff',
-                    borderRadius: 1,
-                    p: 1,
-                    cursor: 'pointer',
-                  }}
+              <span className="jm-section-label">Select an alternative route</span>
+              <div className="jm-route-list">
+                {routeChoices.map(route => (
+                  <div
+                    key={route.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selectedRouteId === route.id}
+                    className={`jm-route${selectedRouteId === route.id ? ' is-selected' : ''}`}
+                    onClick={() => setSelectedRouteId(route.id)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') setSelectedRouteId(route.id)
+                    }}
+                  >
+                    <div>
+                      <div className="jm-route-name">{route.name}</div>
+                      <div className="jm-route-meta">
+                        {route.distanceKm == null ? 'Distance unavailable' : `${route.distanceKm} km`}
+                        {' · '}
+                        {route.durationMinutes == null ? 'Duration unavailable' : `${route.durationMinutes} min`}
+                      </div>
+                    </div>
+                    <span className={`tg-status tg-status--${selectedRouteId === route.id ? 'info' : 'neutral'}`}>
+                      {selectedRouteId === route.id ? 'Selected' : 'Choose'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <Box>
+                <Button
+                  variant="contained"
+                  onClick={() => void scheduleJourney()}
+                  disabled={!selectedRoute || !scheduledDeparture || !scheduledArrival || actionLoading}
                 >
-                  <Box>
-                    <Typography variant="body2" sx={{ fontWeight: 700 }}>{route.name}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {route.distanceKm == null ? 'Distance unavailable' : `${route.distanceKm} km`}
-                      {' · '}
-                      {route.durationMinutes == null ? 'Duration unavailable' : `${route.durationMinutes} min`}
-                    </Typography>
-                  </Box>
-                  <Chip size="small" label={selectedRouteId === route.id ? 'Selected' : 'Choose'} />
-                </Box>
-              ))}
-              <Button
-                variant="contained"
-                onClick={() => void scheduleJourney()}
-                disabled={!selectedRoute || !scheduledDeparture || !scheduledArrival || actionLoading}
-                sx={{ alignSelf: 'flex-start', textTransform: 'none' }}
-              >
-                {actionLoading ? 'Saving…' : 'Approve Route & Schedule Journey'}
-              </Button>
+                  {actionLoading ? 'Saving…' : 'Approve route & schedule journey'}
+                </Button>
+              </Box>
             </Stack>
           )}
 
@@ -791,10 +796,10 @@ export default function JourneyMonitoringPanel({ device }: JourneyMonitoringPane
             <Button
               size="small"
               variant="outlined"
+              color="inherit"
               startIcon={<RotateCw size={15} />}
               onClick={() => void loadJourneys()}
               disabled={journeyLoading}
-              sx={{ textTransform: 'none' }}
             >
               Refresh journeys
             </Button>
@@ -805,85 +810,108 @@ export default function JourneyMonitoringPanel({ device }: JourneyMonitoringPane
                 startIcon={actionLoading ? <CircularProgress size={15} color="inherit" /> : <Play size={15} />}
                 onClick={() => void startJourney()}
                 disabled={actionLoading}
-                sx={{ textTransform: 'none' }}
               >
                 Start approved journey
               </Button>
             )}
+            {selectedJourney && monitorLoading && <CircularProgress size={18} />}
           </Stack>
 
           {selectedJourney && (
-            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-              <Chip size="small" label={`Device: ${deviceId}`} />
-              <Chip size="small" label={`Status: ${journeyStatusText}`} />
-              <Chip size="small" label={`Route: ${selectedJourney.selected_route_id ?? 'Not reported'}`} />
-              <Chip size="small" label={`Location: ${currentLocationText}`} />
-              <Chip size="small" label={`Departure: ${formatTime(selectedJourney.scheduled_departure)}`} />
-              <Chip size="small" label={`Arrival: ${formatTime(selectedJourney.scheduled_arrival)}`} />
-              <Chip size="small" color={gpsFresh ? 'success' : 'warning'} label={`GPS: ${gpsFresh ? 'Fresh' : livePosition ? 'Stale' : 'Unavailable'}`} />
-              {liveScheduleStatus && <Chip size="small" color="warning" label={liveScheduleStatus} />}
-              {routeCompliance && (
-                <Chip
-                  size="small"
-                  color={routeCompliance.toLowerCase().includes('deviation') ? 'error' : 'default'}
-                  label={`Route compliance: ${routeCompliance}`}
-                />
+            <dl className="jm-facts">
+              <div className="jm-fact"><dt>Device</dt><dd>{deviceId}</dd></div>
+              <div className="jm-fact"><dt>Status</dt><dd><span className="tg-status tg-status--info">{journeyStatusText}</span></dd></div>
+              <div className="jm-fact"><dt>Route</dt><dd>{selectedJourney.selected_route_id ?? 'Not reported'}</dd></div>
+              <div className="jm-fact"><dt>Location</dt><dd className="lh-mono">{currentLocationText}</dd></div>
+              <div className="jm-fact"><dt>Departure</dt><dd>{formatTime(selectedJourney.scheduled_departure)}</dd></div>
+              <div className="jm-fact"><dt>Arrival</dt><dd>{formatTime(selectedJourney.scheduled_arrival)}</dd></div>
+              <div className="jm-fact">
+                <dt>GPS</dt>
+                <dd>
+                  <span className={`tg-status tg-status--${gpsFresh ? 'online' : 'warning'}`}>
+                    {gpsFresh ? 'Fresh' : livePosition ? 'Stale' : 'Unavailable'}
+                  </span>
+                </dd>
+              </div>
+              {liveScheduleStatus && (
+                <div className="jm-fact"><dt>Schedule</dt><dd><span className="tg-status tg-status--warning">{liveScheduleStatus}</span></dd></div>
               )}
-              {monitorLoading && <CircularProgress size={18} />}
-            </Stack>
+              {routeCompliance && (
+                <div className="jm-fact">
+                  <dt>Route compliance</dt>
+                  <dd>
+                    <span className={`tg-status tg-status--${routeCompliance.toLowerCase().includes('deviation') ? 'danger' : 'neutral'}`}>
+                      {routeCompliance}
+                    </span>
+                  </dd>
+                </div>
+              )}
+            </dl>
           )}
 
           {selectedJourney && (
-            <RouteTrackingMap
-              trip={null}
-              points={[]}
-              monitoringRoutes={monitoringRoutes}
-              actualTravelledPath={actualPath}
-              currentLocation={mapPosition}
-              fitBoundsKey={`${deviceId}:${selectedJourneyId}:${selectedRouteId}`}
-              autoFitOnUpdate={false}
-              height={380}
-            />
+            <div className="jm-map">
+              <RouteTrackingMap
+                trip={null}
+                points={[]}
+                monitoringRoutes={monitoringRoutes}
+                actualTravelledPath={actualPath}
+                currentLocation={mapPosition}
+                fitBoundsKey={`${deviceId}:${selectedJourneyId}:${selectedRouteId}`}
+                autoFitOnUpdate={false}
+                height={380}
+              />
+              <div className="tg-map-legend" style={{ padding: '10px 14px', borderTop: '1px solid var(--tg-border)', background: 'var(--tg-surface-muted)' }}>
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch" style={{ color: '#0f9f6e' }} />Approved / selected route</span>
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch" style={{ color: '#64748b', opacity: 0.6 }} />Other route options</span>
+                <span className="tg-map-legend-item"><span className="tg-map-legend-swatch" style={{ color: '#2563eb' }} />Recorded GPS path</span>
+              </div>
+            </div>
           )}
 
           {journeyAlerts.length > 0 && (
             <Box>
-              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.75 }}>Recent Journey Alerts</Typography>
+              <span className="jm-section-label" style={{ display: 'block', marginBottom: 8 }}>Recent journey alerts</span>
               {alertActionError && <Alert severity="error" sx={{ mb: 1 }}>{alertActionError}</Alert>}
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Time</TableCell>
-                    <TableCell>Alert</TableCell>
-                    <TableCell>Severity</TableCell>
-                    <TableCell>Status</TableCell>
-                    <TableCell align="right">Action</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {journeyAlerts.map((alert, index) => {
-                    const id = alertId(alert)
-                    const status = String(alert.status ?? 'NEW').toUpperCase()
-                    return (
-                      <TableRow key={id || `${alertType(alert)}-${index}`}>
-                        <TableCell>{formatTime(String(alert.event_time ?? alert.created_at ?? ''))}</TableCell>
-                        <TableCell>{String(alert.message ?? alert.event_type ?? alert.type ?? 'Journey alert')}</TableCell>
-                        <TableCell>{String(alert.severity ?? '—')}</TableCell>
-                        <TableCell>{status}</TableCell>
-                        <TableCell align="right">
-                          {!['ACKNOWLEDGED', 'RESOLVED', 'CLOSED'].includes(status) && (
-                            <Button size="small" onClick={() => void acknowledgeJourneyAlert(alert)}>Acknowledge</Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
+              <div className="lh-table-scroll">
+                <Table size="small" sx={{ minWidth: 560 }}>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Time</TableCell>
+                      <TableCell>Alert</TableCell>
+                      <TableCell>Severity</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Action</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {journeyAlerts.map((alert, index) => {
+                      const id = alertId(alert)
+                      const status = String(alert.status ?? 'NEW').toUpperCase()
+                      const severity = String(alert.severity ?? '—')
+                      return (
+                        <TableRow key={id || `${alertType(alert)}-${index}`} hover>
+                          <TableCell className="lh-mono" sx={{ whiteSpace: 'nowrap' }}>{formatTime(String(alert.event_time ?? alert.created_at ?? ''))}</TableCell>
+                          <TableCell>{String(alert.message ?? alert.event_type ?? alert.type ?? 'Journey alert')}</TableCell>
+                          <TableCell><span className={`tg-status tg-status--${severityTone(severity)}`}>{severity}</span></TableCell>
+                          <TableCell>
+                            <Typography variant="caption" color="text.secondary">{status}</Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            {!['ACKNOWLEDGED', 'RESOLVED', 'CLOSED'].includes(status) && (
+                              <Button size="small" onClick={() => void acknowledgeJourneyAlert(alert)}>Acknowledge</Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
             </Box>
           )}
         </Stack>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

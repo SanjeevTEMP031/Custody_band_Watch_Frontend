@@ -1,5 +1,19 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv } from 'vite'
+import { createLogger, defineConfig, loadEnv } from 'vite'
+
+// A proxied WebSocket (e.g. /api/v1/alerts/live) is dropped whenever the browser tab sleeps or
+// closes, the backend restarts, or the network blips. The app reconnects on its own, but Vite logs
+// each abort as a "ws proxy error" with a stack trace. Hide only those routine disconnects; every
+// other proxy error (backend unreachable, bad target, ...) is still logged.
+const ROUTINE_SOCKET_CODES = new Set(['ECONNABORTED', 'ECONNRESET', 'EPIPE'])
+
+const logger = createLogger()
+const logError = logger.error.bind(logger)
+logger.error = (message, options) => {
+  const code = (options?.error as NodeJS.ErrnoException | undefined)?.code
+  if (message.includes('ws proxy') && code && ROUTINE_SOCKET_CODES.has(code)) return
+  logError(message, options)
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -14,6 +28,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
+    customLogger: logger,
     plugins: [react()],
     server: proxyTarget && usesRelativeApiBase
       ? {

@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   MenuItem,
   Stack,
   Table,
@@ -12,12 +11,21 @@ import {
   TableHead,
   TableRow,
   TextField,
-  Typography,
 } from '@mui/material'
-import { FileDownloadOutlined } from '@mui/icons-material'
+import {
+  DevicesOutlined,
+  FileDownloadOutlined,
+  HourglassEmptyOutlined,
+  SearchOutlined,
+  WifiOffOutlined,
+  WifiOutlined,
+} from '@mui/icons-material'
 import { useApiData } from '../../hooks/useApiData'
 import { getAccessToken, listDevices } from '../../services/api'
 import StatisticsSectionNav from '../../components/layout/StatisticsSectionNav'
+import PageHeader from '../../components/common/PageHeader'
+import { filterGridSx, humanize, monoSx } from '../alerts/alertUi'
+import { EmptyState, KpiGrid, KpiTile, SectionCard, TableScroll } from '../alerts/ui'
 
 const dayKey = (value: string | Date) => {
   const date = new Date(value)
@@ -166,283 +174,324 @@ export default function DeviceStatisticsPage() {
   }
 
   const control = {
-    flex: '1 1 150px',
-    minWidth: 140,
-    '& .MuiOutlinedInput-root': { borderRadius: 0, bgcolor: '#fff', font: '14px Arial, sans-serif' },
+    minWidth: 0,
+    '& .MuiOutlinedInput-root': { bgcolor: 'var(--tg-surface)' },
   }
 
   const menuProps = {
     slotProps: {
       paper: {
         sx: {
-          borderRadius: 0,
-          '& .MuiMenuItem-root': { minHeight: 36, font: '14px Arial, sans-serif' },
-          '& .MuiMenuItem-root.Mui-selected, & .MuiMenuItem-root.Mui-selected:hover, & .MuiMenuItem-root.Mui-selected.Mui-focusVisible': {
-            bgcolor: '#d9f0ff',
-            color: '#123047',
-          },
+          '& .MuiMenuItem-root': { minHeight: 36, fontSize: 14 },
         },
       },
     },
   }
 
   const cell = {
-    border: '1px solid #e3e3e3',
-    py: 1,
-    px: 1.8,
-    color: '#475569',
-    font: '14px Arial, sans-serif',
+    py: 1.25,
+    px: 2,
+    fontSize: 13,
+    color: 'var(--tg-text-secondary)',
     whiteSpace: 'nowrap',
   }
 
+  // Presentation-only breakdown of the filtered device list.
+  const statusSummary = useMemo(() => {
+    const count = (match: (status: string) => boolean) =>
+      devices.filter(device => match((device?.status || 'offline').toLowerCase())).length
+    return {
+      online: count(value => value === 'online'),
+      offline: count(value => value === 'offline'),
+      inactive: count(value => ['inactive', 'not activated'].includes(value)),
+      expired: count(value => value === 'expired'),
+    }
+  }, [devices])
+  const statusBars = [
+    { label: 'Online', value: statusSummary.online, color: 'var(--tg-success)' },
+    { label: 'Offline', value: statusSummary.offline, color: 'var(--tg-neutral)' },
+    { label: 'Not activated', value: statusSummary.inactive, color: 'var(--tg-warning)' },
+    { label: 'Expired', value: statusSummary.expired, color: 'var(--tg-danger)' },
+  ]
+  const statusTotal = Math.max(1, statusBars.reduce((sum, item) => sum + item.value, 0))
+
   return (
-    <Stack spacing={0} sx={{ bgcolor: '#fff', minHeight: 'calc(100vh - 180px)', minWidth: 0, p: 2 }}>
-      {/* Statistics Section Navigation Tabs */}
-      <StatisticsSectionNav />
-
-      {/* 4.2 Header */}
-      <Box sx={{ mb: 1 }}>
-        <Typography variant="h5" sx={{ fontWeight: 700, color: '#0f172a', mb: 0.5 }}>
-          Device Statistics
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Analyze total equipment counts, connection protocols, and hardware statuses with batch export.
-        </Typography>
-      </Box>
-
-      {/* 4.2 Form Filter Controls */}
-      <Box
-        component="form"
-        onSubmit={handleLookup}
-        sx={{
-          bgcolor: '#f8fafc',
-          p: 2,
-          border: '1px solid #e2e8f0',
-          borderLeft: '4px solid #0284c7',
-          borderRadius: 1,
-          mb: 2,
-        }}
-      >
-        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-          {/* ① Select time period */}
-          <TextField
-            type="date"
-            size="small"
-            label="Start Time"
-            focused
-            value={start}
-            onChange={event => setStart(event.target.value)}
-            slotProps={{ htmlInput: { 'aria-label': 'Start date' } }}
-            sx={control}
-          />
-          <TextField
-            type="date"
-            size="small"
-            label="End Time"
-            focused
-            value={end}
-            onChange={event => setEnd(event.target.value)}
-            slotProps={{ htmlInput: { 'aria-label': 'End date', min: start } }}
-            sx={control}
-          />
-
-          {/* ② Select account */}
-          <TextField
-            select
-            size="small"
-            value={parent}
-            onChange={event => {
-              setParent(event.target.value)
-              setCompany('')
-            }}
-            slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': 'Parent Customer' }, MenuProps: menuProps } }}
-            sx={control}
-          >
-            <MenuItem value="">Parent Customer: All</MenuItem>
-            {parents.map(value => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          <TextField
-            select
-            size="small"
-            value={company}
-            onChange={event => setCompany(event.target.value)}
-            slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': 'Customer Account' }, MenuProps: menuProps } }}
-            sx={control}
-          >
-            <MenuItem value="">Account / Company: All</MenuItem>
-            {companies.map(value => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          {/* ③ Select protocol */}
-          <TextField
-            select
-            size="small"
-            value={protocol}
-            onChange={event => setProtocol(event.target.value)}
-            slotProps={{ select: { inputProps: { 'aria-label': 'Communication Protocol' }, MenuProps: menuProps } }}
-            sx={control}
-          >
-            {protocolOptions.map(value => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          {/* ④ Select status */}
-          <TextField
-            select
-            size="small"
-            value={status}
-            onChange={event => setStatus(event.target.value)}
-            slotProps={{ select: { inputProps: { 'aria-label': 'Device Status' }, MenuProps: menuProps } }}
-            sx={control}
-          >
-            {statusOptions.map(value => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          {/* Device Model Selector */}
-          <TextField
-            select
-            size="small"
-            value={model}
-            onChange={event => setModel(event.target.value)}
-            slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': 'Device Model' }, MenuProps: menuProps } }}
-            sx={control}
-          >
-            <MenuItem value="">Device Model: All</MenuItem>
-            {models.map(value => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          {/* ⑤ Select scope */}
-          <TextField
-            select
-            size="small"
-            value={scope}
-            onChange={event => setScope(event.target.value)}
-            slotProps={{ select: { inputProps: { 'aria-label': 'Management Scope' }, MenuProps: menuProps } }}
-            sx={control}
-          >
-            {['Only self', 'Include subcompany'].map(value => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          {/* ⑥ Click "Lookup" to display all device */}
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={loading}
-            sx={{ bgcolor: '#0284c7', borderRadius: 0.5, height: 40, px: 2.5, fontWeight: 600, textTransform: 'none' }}
-          >
-            Lookup
-          </Button>
-
-          {/* ⑦ Click "Import Excel" to export list */}
+    <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+      <PageHeader
+        eyebrow="Statistical management"
+        icon={<DevicesOutlined />}
+        title="Device Statistics"
+        subtitle="Analyze total equipment counts, connection protocols, and hardware statuses with batch export."
+        actions={
+          /* ⑦ Click "Import Excel" to export list */
           <Button
             type="button"
-            variant="contained"
+            variant="outlined"
+            color="inherit"
             onClick={() => void exportExcel()}
             disabled={loading || exporting}
             startIcon={<FileDownloadOutlined />}
-            sx={{ bgcolor: '#10b981', '&:hover': { bgcolor: '#059669' }, borderRadius: 0.5, height: 40, px: 2, fontWeight: 600, textTransform: 'none' }}
           >
             {exporting ? 'Exporting...' : 'Import Excel'}
           </Button>
-        </Box>
-      </Box>
+        }
+      >
+        <StatisticsSectionNav />
+      </PageHeader>
 
-      {(message || error) && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {message || error}
-        </Alert>
-      )}
+      {/* 4.2 Form filter controls */}
+      <SectionCard title="Filters" subtitle="Narrow devices by period, account, protocol, status, model and scope.">
+        <Box component="form" onSubmit={handleLookup} sx={{ p: 2.5 }}>
+          <Box sx={filterGridSx}>
+            {/* ① Select time period */}
+            <TextField
+              type="date"
+              size="small"
+              label="Start time"
+              value={start}
+              onChange={event => setStart(event.target.value)}
+              slotProps={{ htmlInput: { 'aria-label': 'Start date' }, inputLabel: { shrink: true } }}
+              sx={control}
+            />
+            <TextField
+              type="date"
+              size="small"
+              label="End time"
+              value={end}
+              onChange={event => setEnd(event.target.value)}
+              slotProps={{ htmlInput: { 'aria-label': 'End date', min: start }, inputLabel: { shrink: true } }}
+              sx={control}
+            />
+
+            {/* ② Select account */}
+            <TextField
+              select
+              size="small"
+              label="Parent customer"
+              value={parent}
+              onChange={event => {
+                setParent(event.target.value)
+                setCompany('')
+              }}
+              slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, inputProps: { 'aria-label': 'Parent Customer' }, MenuProps: menuProps } }}
+              sx={control}
+            >
+              <MenuItem value="">Parent Customer: All</MenuItem>
+              {parents.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            <TextField
+              select
+              size="small"
+              label="Account / company"
+              value={company}
+              onChange={event => setCompany(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, inputProps: { 'aria-label': 'Customer Account' }, MenuProps: menuProps } }}
+              sx={control}
+            >
+              <MenuItem value="">Account / Company: All</MenuItem>
+              {companies.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            {/* ③ Select protocol */}
+            <TextField
+              select
+              size="small"
+              label="Protocol"
+              value={protocol}
+              onChange={event => setProtocol(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, select: { inputProps: { 'aria-label': 'Communication Protocol' }, MenuProps: menuProps } }}
+              sx={control}
+            >
+              {protocolOptions.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            {/* ④ Select status */}
+            <TextField
+              select
+              size="small"
+              label="Status"
+              value={status}
+              onChange={event => setStatus(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, select: { inputProps: { 'aria-label': 'Device Status' }, MenuProps: menuProps } }}
+              sx={control}
+            >
+              {statusOptions.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            {/* Device model selector */}
+            <TextField
+              select
+              size="small"
+              label="Device model"
+              value={model}
+              onChange={event => setModel(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, inputProps: { 'aria-label': 'Device Model' }, MenuProps: menuProps } }}
+              sx={control}
+            >
+              <MenuItem value="">Device Model: All</MenuItem>
+              {models.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            {/* ⑤ Select scope */}
+            <TextField
+              select
+              size="small"
+              label="Scope"
+              value={scope}
+              onChange={event => setScope(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, select: { inputProps: { 'aria-label': 'Management Scope' }, MenuProps: menuProps } }}
+              sx={control}
+            >
+              {['Only self', 'Include subcompany'].map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
+
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 2 }}>
+            {/* ⑥ Click "Lookup" to display all device */}
+            <Button type="submit" variant="contained" disabled={loading} startIcon={<SearchOutlined />} sx={{ minWidth: 120 }}>
+              Lookup
+            </Button>
+          </Box>
+        </Box>
+      </SectionCard>
+
+      {(message || error) && <Alert severity="error">{message || error}</Alert>}
 
       {/* ⑧ Showing all device details */}
       {showTable && (
-        <Box sx={{ overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 1, minHeight: 'max(360px, calc(100dvh - 420px))' }}>
-          <Table sx={{ minWidth: 1600 }}>
-            <TableHead>
-              <TableRow>
-                {[
-                  'Company Name',
-                  'Device Name',
-                  'IMEI',
-                  'Device SIM',
-                  'Device Model',
-                  'Protocol',
-                  'Status',
-                  'Create Time',
-                  'Activate Time',
-                  'Device expire time',
-                  'Last communication time',
-                ].map(label => (
-                  <TableCell key={label} sx={{ ...cell, bgcolor: '#f8fafc', fontWeight: 700, position: 'sticky', top: 0, zIndex: 1 }}>
-                    {label}
-                  </TableCell>
-                ))}
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {devices.map(device => {
-                const isOnline = (device?.status || '').toLowerCase() === 'online'
-                return (
-                  <TableRow key={device.id} hover>
-                    <TableCell sx={cell}>{device.company || 'TrackGuard 360'}</TableCell>
-                    <TableCell sx={{ ...cell, fontWeight: 600 }}>{device.device_name ?? device.serial_number}</TableCell>
-                    <TableCell sx={{ ...cell, fontFamily: 'monospace', fontWeight: 600 }}>{device.imei}</TableCell>
-                    <TableCell sx={cell}>{device.device_sim || '+91 98765 43210'}</TableCell>
-                    <TableCell sx={cell}>{device.device_model || 'C05 Watch'}</TableCell>
-                    <TableCell sx={cell}>{(device as any).protocol || 'JT808 / TCP'}</TableCell>
-                    <TableCell sx={cell}>
-                      <Chip
-                        size="small"
-                        label={(device.status || 'Offline').toUpperCase()}
-                        sx={{
-                          height: 22,
-                          fontSize: 11,
-                          fontWeight: 700,
-                          bgcolor: isOnline ? '#dcfce7' : '#f1f5f9',
-                          color: isOnline ? '#166534' : '#475569',
-                        }}
-                      />
-                    </TableCell>
-                    <TableCell sx={cell}>{device.created_at ? new Date(device.created_at).toLocaleDateString() : 'N/A'}</TableCell>
-                    <TableCell sx={cell}>{device.activation_time ? new Date(device.activation_time).toLocaleDateString() : 'N/A'}</TableCell>
-                    <TableCell sx={cell}>{(device as any).expire_time ? new Date((device as any).expire_time).toLocaleDateString() : 'N/A'}</TableCell>
-                    <TableCell sx={cell}>{device.last_seen ? new Date(device.last_seen).toLocaleString() : 'N/A'}</TableCell>
+        <>
+          <KpiGrid>
+            <KpiTile label="Matching devices" value={devices.length} icon={<DevicesOutlined />} tone="primary" hint={`${filters.start} to ${filters.end}`} />
+            <KpiTile label="Online" value={statusSummary.online} icon={<WifiOutlined />} tone="success" />
+            <KpiTile label="Offline" value={statusSummary.offline} icon={<WifiOffOutlined />} tone="neutral" />
+            <KpiTile label="Not activated / expired" value={statusSummary.inactive + statusSummary.expired} icon={<HourglassEmptyOutlined />} tone="warning" />
+          </KpiGrid>
+
+          {devices.length > 0 && (
+            <SectionCard title="Status distribution" subtitle="Share of matching devices by connection status">
+              <Box sx={{ p: 2.5 }}>
+                <Box sx={{ display: 'flex', height: 10, borderRadius: 5, overflow: 'hidden', bgcolor: 'var(--tg-surface-sunken)', gap: '2px' }}>
+                  {statusBars.filter(item => item.value > 0).map(item => (
+                    <Box key={item.label} sx={{ width: `${(item.value / statusTotal) * 100}%`, bgcolor: item.color }} />
+                  ))}
+                </Box>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '8px 20px', mt: 1.75 }}>
+                  {statusBars.map(item => (
+                    <Box key={item.label} sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, fontSize: 13, color: 'var(--tg-text-secondary)' }}>
+                      <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: item.color }} />
+                      {item.label}
+                      <Box component="span" sx={{ fontWeight: 600, color: 'var(--tg-text)', fontVariantNumeric: 'tabular-nums' }}>{item.value}</Box>
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            </SectionCard>
+          )}
+
+          <SectionCard title="Device records" subtitle={`${devices.length} devices match the applied filters`}>
+            <TableScroll sx={{ maxHeight: 'max(360px, calc(100dvh - 420px))', overflowY: 'auto' }}>
+              <Table stickyHeader sx={{ minWidth: 1600 }}>
+                <TableHead>
+                  <TableRow>
+                    {[
+                      'Company Name',
+                      'Device Name',
+                      'IMEI',
+                      'Device SIM',
+                      'Device Model',
+                      'Protocol',
+                      'Status',
+                      'Create Time',
+                      'Activate Time',
+                      'Device expire time',
+                      'Last communication time',
+                    ].map(label => (
+                      <TableCell key={label} sx={{ whiteSpace: 'nowrap' }}>
+                        {label}
+                      </TableCell>
+                    ))}
                   </TableRow>
-                )
-              })}
-              {!devices.length && (
-                <TableRow>
-                  <TableCell colSpan={11} sx={{ ...cell, textAlign: 'center', color: '#94a3b8', py: 4 }}>
-                    {loading ? 'Loading...' : 'No matching devices found.'}
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </Box>
+                </TableHead>
+                <TableBody>
+                  {devices.map(device => {
+                    const normalizedStatus = (device?.status || 'offline').toLowerCase()
+                    const isOnline = normalizedStatus === 'online'
+                    const tone = isOnline
+                      ? 'online'
+                      : normalizedStatus === 'expired'
+                        ? 'danger'
+                        : ['inactive', 'not activated'].includes(normalizedStatus)
+                          ? 'warning'
+                          : 'offline'
+                    return (
+                      <TableRow key={device.id} hover>
+                        <TableCell sx={cell}>{device.company || 'TrackGuard 360'}</TableCell>
+                        <TableCell sx={{ ...cell, fontWeight: 600, color: 'var(--tg-text)' }}>{device.device_name ?? device.serial_number}</TableCell>
+                        <TableCell sx={{ ...cell, ...monoSx }}>{device.imei}</TableCell>
+                        <TableCell sx={{ ...cell, ...monoSx }}>{device.device_sim || '+91 98765 43210'}</TableCell>
+                        <TableCell sx={cell}>{device.device_model || 'C05 Watch'}</TableCell>
+                        <TableCell sx={cell}>{(device as any).protocol || 'JT808 / TCP'}</TableCell>
+                        <TableCell sx={cell}>
+                          <span className={`tg-status tg-status--${tone}`}>{humanize(device.status || 'Offline')}</span>
+                        </TableCell>
+                        <TableCell sx={cell}>{device.created_at ? new Date(device.created_at).toLocaleDateString() : 'N/A'}</TableCell>
+                        <TableCell sx={cell}>{device.activation_time ? new Date(device.activation_time).toLocaleDateString() : 'N/A'}</TableCell>
+                        <TableCell sx={cell}>{(device as any).expire_time ? new Date((device as any).expire_time).toLocaleDateString() : 'N/A'}</TableCell>
+                        <TableCell sx={cell}>{device.last_seen ? new Date(device.last_seen).toLocaleString() : 'N/A'}</TableCell>
+                      </TableRow>
+                    )
+                  })}
+                  {!devices.length && (
+                    <TableRow>
+                      <TableCell colSpan={11} sx={{ borderBottom: 0 }}>
+                        {loading ? (
+                          <EmptyState title="Loading..." />
+                        ) : (
+                          <EmptyState icon={<SearchOutlined />} title="No devices found" text="No matching devices found." />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </TableScroll>
+          </SectionCard>
+        </>
+      )}
+
+      {!showTable && (
+        <SectionCard>
+          <EmptyState
+            icon={<DevicesOutlined />}
+            title="Run a lookup to see device statistics"
+            text="Set the filters above and click Lookup to list devices, or use Import Excel to export the current selection."
+          />
+        </SectionCard>
       )}
     </Stack>
   )

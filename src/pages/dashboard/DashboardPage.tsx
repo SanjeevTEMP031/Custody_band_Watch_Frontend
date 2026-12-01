@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Alert as MuiAlert, CircularProgress } from '@mui/material'
 import {
@@ -8,12 +8,15 @@ import {
   AlertTriangle,
   Search,
   MapPin,
+  ChevronLeft,
   ChevronRight,
   CheckCircle2,
   Volume2,
   VolumeX,
   ExternalLink,
+  Radio,
 } from 'lucide-react'
+import { isDeviceOnline } from '../../utils/deviceOnline'
 import {
   getAccessToken,
   listAlerts,
@@ -39,6 +42,34 @@ function formatDate(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
+/** Time only for today's alerts, otherwise a short date and time. */
+function formatAlertTime(value: string) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const sameDay = date.toDateString() === new Date().toDateString()
+  return sameDay
+    ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+    : date.toLocaleString([], { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })
+}
+
+type SeverityBucket = 'critical' | 'high' | 'medium' | 'info'
+
+function severityBucket(severity?: string | null): SeverityBucket {
+  const value = (severity || '').toLowerCase()
+  if (value === 'critical') return 'critical'
+  if (value === 'high') return 'high'
+  if (value === 'info' || value === 'low') return 'info'
+  return 'medium'
+}
+
+const SEVERITY_LABELS: Record<SeverityBucket, string> = {
+  critical: 'Critical',
+  high: 'High',
+  medium: 'Medium',
+  info: 'Info',
+}
+
 export default function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedAlert, setSelectedAlert] = useState<ApiAlert | null>(null)
@@ -52,9 +83,22 @@ export default function DashboardPage() {
       return false
     }
   })
-  const [saved, setSaved] = useState(false)
 
   useEffect(() => subscribeToAlertAudioSetting(setSound), [])
+
+  // Ctrl / Cmd + K jumps to the device search.
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Subscribe to real-time Firestore device updates
   const { devices: realtimeDevices, loading: realtimeLoading } = useRealtimeDevices()
@@ -86,11 +130,7 @@ export default function DashboardPage() {
   )
 
   const onlineCount = useMemo(
-    () => devices.filter(d => {
-      if (d.online === true || d.is_online === true || d.is_active === true) return true
-      const s = String(d.status || '').toLowerCase()
-      return s === 'online' || s === 'active'
-    }).length,
+    () => devices.filter(d => isDeviceOnline(d)).length,
     [devices]
   )
   const offlineCount = devices.length - onlineCount
@@ -119,6 +159,49 @@ export default function DashboardPage() {
       return nameMatch || imeiMatch || serialMatch || personMatch
     })
   }, [devices, searchQuery])
+
+  // Recent-alerts panel: severity filter chips (only buckets that have alerts are shown).
+  const [alertFilter, setAlertFilter] = useState<'all' | SeverityBucket>('all')
+  const severityFilters = useMemo(() => {
+    const counts: Record<SeverityBucket, number> = { critical: 0, high: 0, medium: 0, info: 0 }
+    alerts.forEach(alert => { counts[severityBucket(alert.severity)] += 1 })
+    return [
+      { key: 'all' as const, label: 'All', count: alerts.length },
+      ...(Object.keys(counts) as SeverityBucket[])
+        .filter(key => counts[key] > 0)
+        .map(key => ({ key, label: SEVERITY_LABELS[key], count: counts[key] })),
+    ]
+  }, [alerts])
+  const activeAlertFilter = severityFilters.some(filter => filter.key === alertFilter) ? alertFilter : 'all'
+  const filteredAlerts = useMemo(
+    () => activeAlertFilter === 'all'
+      ? alerts
+      : alerts.filter(alert => severityBucket(alert.severity) === activeAlertFilter),
+    [alerts, activeAlertFilter],
+  )
+
+  // Alerts panel stays hidden until the user opens it from the toolbar.
+  const [alertsCollapsed, setAlertsCollapsed] = useState(true)
+  const alertGroups = useMemo(() => {
+    const today = new Date()
+    const yesterday = new Date(today)
+    yesterday.setDate(today.getDate() - 1)
+    const groups: { label: string; alerts: ApiAlert[] }[] = []
+    filteredAlerts.slice(0, 30).forEach(alert => {
+      const date = new Date(alert.created_at)
+      const label = Number.isNaN(date.getTime())
+        ? 'Earlier'
+        : date.toDateString() === today.toDateString()
+          ? 'Today'
+          : date.toDateString() === yesterday.toDateString()
+            ? 'Yesterday'
+            : date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
+      const last = groups[groups.length - 1]
+      if (last && last.label === label) last.alerts.push(alert)
+      else groups.push({ label, alerts: [alert] })
+    })
+    return groups
+  }, [filteredAlerts])
 
   // Resolve alert handler
   const resolve = async (alert: ApiAlert) => {
@@ -152,337 +235,296 @@ export default function DashboardPage() {
         </MuiAlert>
       )}
 
-      {/* 1. OVERVIEW STAT CARDS */}
-      <div className="overview-cards-grid">
-        {/* Card 1: Total Devices */}
-        <div className="overview-card total-devices">
-          <div className="card-top-row">
-            <span className="card-label">Total Device Count</span>
-            <div className="card-icon-wrap total">
-              <Smartphone size={20} />
-            </div>
-          </div>
-          <div className="card-metric-value">
-            {loading ? <CircularProgress size={26} /> : devices.length}
-          </div>
-          <div className="card-footer-meta">
-            <span className="meta-highlight">Registered hardware</span>
-            <span className="meta-sub">Active in fleet</span>
-          </div>
-        </div>
 
-        {/* Card 2: Online Devices */}
-        <div className="overview-card online-devices">
-          <div className="card-top-row">
-            <span className="card-label">Online Devices</span>
-            <div className="card-icon-wrap online">
-              <Wifi size={20} />
-            </div>
-          </div>
-          <div className="card-metric-value text-emerald-600">
-            {loading ? <CircularProgress size={26} /> : onlineCount}
-          </div>
-          <div className="card-footer-meta">
-            <span className="status-indicator-dot online" />
-            <span className="meta-highlight">{onlinePct}% Online</span>
-            <span className="meta-sub">Transmitting telemetry</span>
-          </div>
-        </div>
-
-        {/* Card 3: Offline Devices */}
-        <div className="overview-card offline-devices">
-          <div className="card-top-row">
-            <span className="card-label">Offline Devices</span>
-            <div className="card-icon-wrap offline">
-              <WifiOff size={20} />
-            </div>
-          </div>
-          <div className="card-metric-value text-slate-600">
-            {loading ? <CircularProgress size={26} /> : offlineCount}
-          </div>
-          <div className="card-footer-meta">
-            <span className="status-indicator-dot offline" />
-            <span className="meta-highlight">{offlinePct}% Offline</span>
-            <span className="meta-sub">Standby / Sleep mode</span>
-          </div>
-        </div>
-
-        {/* Card 4: Device Alerts */}
-        <div className="overview-card alert-devices">
-          <div className="card-top-row">
-            <span className="card-label">Device Alerts</span>
-            <div className="card-icon-wrap alerts">
-              <AlertTriangle size={20} />
-            </div>
-          </div>
-          <div className="card-metric-value text-rose-600">
-            {loading ? <CircularProgress size={26} /> : unresolvedAlerts.length}
-          </div>
-          <div className="card-footer-meta">
-            <span className="status-indicator-dot alert" />
-            <span className="meta-highlight">{unresolvedAlerts.length} Active</span>
-            <span className="meta-sub">{alerts.length} Total records</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. DEVICE SEARCH BAR SECTION */}
-      <div className="dashboard-search-section">
-        <div className="search-card">
-          <div className="search-input-wrapper">
-            <Search size={18} className="search-icon" />
-            <input
-              type="text"
-              placeholder="Search by device name, IMEI, or person name..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="search-input"
-              aria-label="Search devices"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="clear-search-btn"
-                onClick={() => setSearchQuery('')}
-              >
-                &times;
-              </button>
-            )}
-          </div>
-
-          {/* Instant Search Results Dropdown/List */}
-          {searchQuery.trim() !== '' && (
-            <div className="search-results-panel">
-              <div className="search-results-header">
-                <span>Matching Devices ({searchResults.length})</span>
-                <span className="search-hint">Click a device to focus or track</span>
+      {/* LIVE MAP STAGE: KPI tiles (top-left) + recent alerts panel (right) float over the map */}
+      <DashboardLiveMap
+        devices={devices}
+        selectedDeviceId={selectedMapDeviceId}
+        onSelectDevice={dev => setSelectedMapDeviceId(dev.id)}
+        sidePanelCollapsed={alertsCollapsed}
+        toolbarExtra={(
+          <>
+          <div className="dashboard-search-section dashboard-search-section--header dlm-search">
+            <div className="search-card">
+              <div className="search-input-wrapper">
+                <Search size={14} className="search-icon" />
+                <input
+                  type="text"
+                  placeholder="Search device..."
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  className="search-input"
+                  aria-label="Search devices"
+                  ref={searchInputRef}
+                  onKeyDown={e => { if (e.key === 'Escape') setSearchQuery('') }}
+                />
+                {!searchQuery && <kbd className="search-kbd">Ctrl K</kbd>}
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="clear-search-btn"
+                    onClick={() => setSearchQuery('')}
+                  >
+                    &times;
+                  </button>
+                )}
               </div>
-              {searchResults.length > 0 ? (
-                <div className="search-results-list">
-                  {searchResults.slice(0, 6).map(device => {
-                    const isOnline = (device.status || '').toLowerCase() === 'online' || device.is_active === true || device.online === true
-                    const rawPerson = device.custody_person_name || device.wearer_name || null
-                    const person = rawPerson && !String(rawPerson).toLowerCase().includes('demo') ? rawPerson : null
-                    const rawDevName = device.device_name || 'Custody Band #' + device.id
-                    const devName = String(rawDevName).toLowerCase().includes('demo') ? `Watch #${device.id}` : rawDevName
-                    return (
-                      <div key={device.id} className="search-result-item">
-                        <div className="result-info">
-                          <div className="result-title-row">
-                            <strong>{devName}</strong>
-                            <span className={'status-pill ' + (isOnline ? 'online' : 'offline')}>
-                              {isOnline ? 'Online' : 'Offline'}
-                            </span>
+
+              {/* Instant Search Results Dropdown/List */}
+              {searchQuery.trim() !== '' && (
+                <div className="search-results-panel">
+                  <div className="search-results-header">
+                    <span>Matching Devices ({searchResults.length})</span>
+                    <span className="search-hint">Click a device to focus or track</span>
+                  </div>
+                  {searchResults.length > 0 ? (
+                    <div className="search-results-list">
+                      {searchResults.slice(0, 6).map(device => {
+                        const isOnline = isDeviceOnline(device)
+                        const rawPerson = device.custody_person_name || device.wearer_name || null
+                        const person = rawPerson && !String(rawPerson).toLowerCase().includes('demo') ? rawPerson : null
+                        const rawDevName = device.device_name || 'Custody Band #' + device.id
+                        const devName = String(rawDevName).toLowerCase().includes('demo') ? `Watch #${device.id}` : rawDevName
+                        return (
+                          <div key={device.id} className="search-result-item">
+                            <div className="result-info">
+                              <div className="result-title-row">
+                                <strong>{devName}</strong>
+                                <span className={'status-pill ' + (isOnline ? 'online' : 'offline')}>
+                                  {isOnline ? 'Online' : 'Offline'}
+                                </span>
+                              </div>
+                              <div className="result-meta-row">
+                                <span>IMEI: {device.imei || 'N/A'}</span>
+                                {person && <span>&bull; Person: {person}</span>}
+                                <span>&bull; Battery: {device.battery_pct != null ? `${device.battery_pct}%` : '—'}</span>
+                              </div>
+                            </div>
+                            <div className="result-actions">
+                              {device.last_latitude && device.last_longitude && (
+                                <button
+                                  type="button"
+                                  className="result-action-btn"
+                                  onClick={() => {
+                                    setSelectedMapDeviceId(device.id)
+                                    window.scrollTo({ top: 380, behavior: 'smooth' })
+                                  }}
+                                >
+                                  <MapPin size={14} />
+                                  Map
+                                </button>
+                              )}
+                              <Link
+                                to={'/admin/monitoring-center?device=' + device.id}
+                                className="result-action-btn primary"
+                              >
+                                <ExternalLink size={14} />
+                                Monitor
+                              </Link>
+                            </div>
                           </div>
-                          <div className="result-meta-row">
-                            <span>IMEI: {device.imei || 'N/A'}</span>
-                            {person && <span>&bull; Person: {person}</span>}
-                            <span>&bull; Battery: {device.battery_pct != null ? `${device.battery_pct}%` : '—'}</span>
-                          </div>
-                        </div>
-                        <div className="result-actions">
-                          {device.last_latitude && device.last_longitude && (
-                            <button
-                              type="button"
-                              className="result-action-btn"
-                              onClick={() => {
-                                setSelectedMapDeviceId(device.id)
-                                window.scrollTo({ top: 380, behavior: 'smooth' })
-                              }}
-                            >
-                              <MapPin size={14} />
-                              Map
-                            </button>
-                          )}
-                          <Link
-                            to={'/admin/monitoring-center?device=' + device.id}
-                            className="result-action-btn primary"
-                          >
-                            <ExternalLink size={14} />
-                            Monitor
-                          </Link>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div className="search-no-results">
-                  No devices found matching &ldquo;{searchQuery}&rdquo;
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="search-no-results">
+                      No devices found matching &ldquo;{searchQuery}&rdquo;
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* 3. LIVE TRACKING MAP */}
-      <div className="dashboard-map-fullwidth">
-        <DashboardLiveMap
-          devices={devices}
-          selectedDeviceId={selectedMapDeviceId}
-          onSelectDevice={dev => setSelectedMapDeviceId(dev.id)}
-        />
-      </div>
-
-      {/* 5. RECENT ALERTS SECTION */}
-      <div className="dashboard-recent-alerts-section">
-        <div className="alerts-card">
-          <div className="alerts-card-header">
-            <div className="alerts-title-group">
-              <div className="alerts-header-icon">
-                <AlertTriangle size={18} />
-              </div>
-              <div>
-                <h3>Recent Alerts</h3>
-                <p>Geofence exit alarms, low battery warnings, offline &amp; tamper triggers</p>
-              </div>
+          </div>
+          <Link to="/admin/geofence" className="dlm-pill-btn" title="Geofences &amp; routes">
+            <MapPin size={14} />
+            Geofences
+          </Link>
+          <Link to="/admin/monitoring-center" className="dlm-pill-btn dlm-pill-btn--primary" title="Open Monitoring Center">
+            <Radio size={14} />
+            Monitoring
+          </Link>
+          </>
+        )}
+        overlayTopLeft={(
+          <div className="dash-kpis" aria-label="Fleet summary">
+            <div className="dash-kpi">
+              <span className="dash-kpi-icon total"><Smartphone size={18} /></span>
+              <span className="dash-kpi-body">
+                <span className="dash-kpi-label">Devices</span>
+                <span className="dash-kpi-value">{loading ? <CircularProgress size={14} /> : devices.length}</span>
+              </span>
             </div>
-
-            <div className="alerts-controls-group">
-              <div className="sound-toggle-wrap">
-                <button
-                  type="button"
-                  className={'sound-toggle-btn ' + (sound ? 'on' : 'off')}
-                  onClick={async () => {
-                    const next = !sound
-                    if (next) {
-                      try {
-                        await enableAlertAudio()
-                      } catch (reason) {
-                        setActionError(reason instanceof Error ? reason.message : 'Unable to enable browser audio.')
-                        return
-                      }
-                    }
-                    setSound(next)
-                    setSaved(false)
-                    try {
-                      setAlertAudioEnabled(next)
-                      setSaved(true)
-                    } catch {
-                      setActionError('Unable to save the alert audio preference in this browser.')
-                    }
-                  }}
-                  title="Toggle alarm audio"
-                >
-                  {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
-                  <span>Sound {sound ? 'ON' : 'OFF'}</span>
-                </button>
-                {saved && <span className="sound-saved-pill">Saved</span>}
-              </div>
-
-              <Link to="/admin/alerts" className="view-all-alerts-link">
-                <span>All Alerts ({alerts.length})</span>
-                <ChevronRight size={15} />
-              </Link>
+            <div className="dash-kpi">
+              <span className="dash-kpi-icon online"><Wifi size={18} /></span>
+              <span className="dash-kpi-body">
+                <span className="dash-kpi-label">Online</span>
+                <span className="dash-kpi-value">
+                  {loading ? <CircularProgress size={14} /> : onlineCount}
+                  {!loading && <small>{onlinePct}%</small>}
+                </span>
+              </span>
+            </div>
+            <div className="dash-kpi">
+              <span className="dash-kpi-icon offline"><WifiOff size={18} /></span>
+              <span className="dash-kpi-body">
+                <span className="dash-kpi-label">Offline</span>
+                <span className="dash-kpi-value">
+                  {loading ? <CircularProgress size={14} /> : offlineCount}
+                  {!loading && <small>{offlinePct}%</small>}
+                </span>
+              </span>
+            </div>
+            <div className={'dash-kpi' + (unresolvedAlerts.length > 0 ? ' is-alert' : '')}>
+              <span className="dash-kpi-icon alerts"><AlertTriangle size={18} /></span>
+              <span className="dash-kpi-body">
+                <span className="dash-kpi-label">Active alerts</span>
+                <span className="dash-kpi-value">
+                  {loading ? <CircularProgress size={14} /> : unresolvedAlerts.length}
+                  {!loading && <small>of {alerts.length}</small>}
+                </span>
+              </span>
             </div>
           </div>
+        )}
+        sidePanel={alertsCollapsed ? (
+          <button
+            type="button"
+            className="dash-alerts-tab"
+            onClick={() => setAlertsCollapsed(false)}
+            title="Show recent alerts"
+          >
+            <ChevronLeft size={16} />
+            <AlertTriangle size={16} />
+            Alerts
+            {unresolvedAlerts.length > 0 && <span>{unresolvedAlerts.length}</span>}
+          </button>
+        ) : (
+          <section className="dash-alerts" aria-label="Recent alerts">
+            <header className="dash-alerts-head">
+              <h3>Recent Alerts</h3>
+              <button
+                type="button"
+                className={'dash-head-btn' + (sound ? ' is-on' : '')}
+                onClick={async () => {
+                  const next = !sound
+                  if (next) {
+                    try {
+                      await enableAlertAudio()
+                    } catch (reason) {
+                      setActionError(reason instanceof Error ? reason.message : 'Unable to enable browser audio.')
+                      return
+                    }
+                  }
+                  setSound(next)
+                  try {
+                    setAlertAudioEnabled(next)
+                  } catch {
+                    setActionError('Unable to save the alert audio preference in this browser.')
+                  }
+                }}
+                title={sound ? 'Alarm sound on: click to mute' : 'Alarm sound off: click to enable'}
+                aria-label={sound ? 'Mute alarm sound' : 'Enable alarm sound'}
+                aria-pressed={sound}
+              >
+                {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
+              </button>
+              <button
+                type="button"
+                className="dash-head-btn"
+                onClick={() => setAlertsCollapsed(true)}
+                title="Hide panel"
+                aria-label="Hide recent alerts panel"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </header>
 
-          {/* Alerts Table */}
-          <div className="alerts-table-scroll">
-            <table className="dashboard-alerts-table">
-              <thead>
-                <tr>
-                  <th>Device / Name</th>
-                  <th>Alert Type</th>
-                  <th>IMEI</th>
-                  <th>Severity</th>
-                  <th>Timestamp</th>
-                  <th className="text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alerts.slice(0, 8).map(alert => {
-                  const device = getDeviceForAlert(alert)
-                  const rawName =
-                    device?.device_name ||
-                    alert.device_name ||
-                    device?.serial_number ||
-                    (alert.device_id != null ? 'Band #' + alert.device_id : 'Hardware Unit')
-                  const name = String(rawName).toLowerCase().includes('demo')
-                    ? (device?.id ? `Watch #${device.id}` : 'Custody Watch')
-                    : rawName
-                  const imei = device?.imei || alert.imei || '—'
-                  const isResolved = (alert?.status || '').toLowerCase() === 'resolved'
-                  const alertMsg = alert.message || alert.type || 'Alert trigger'
-                  const isBusy = busyAlerts.includes(alert.id)
+            <div className="dash-alerts-filters" aria-label="Filter alerts by severity">
+              {severityFilters.map(filter => (
+                <button
+                  key={filter.key}
+                  type="button"
+                  aria-pressed={activeAlertFilter === filter.key}
+                  className={'dash-filter-chip' + (activeAlertFilter === filter.key ? ' is-active' : '')}
+                  onClick={() => setAlertFilter(filter.key)}
+                >
+                  {filter.label} {filter.count}
+                </button>
+              ))}
+            </div>
 
-                  // Severity class
-                  const sev = (alert.severity || '').toLowerCase()
-                  const sevClass = sev === 'critical' ? 'critical' : sev === 'high' ? 'high' : 'medium'
-
-                  return (
-                    <tr key={alert.id} className={isResolved ? 'row-resolved' : ''}>
-                      <td>
-                        <div className="alert-device-cell">
-                          <Smartphone size={16} className="text-slate-400" />
-                          <span className="font-semibold text-slate-900">{name}</span>
+            <div className="dash-alerts-list">
+              {alertGroups.map(group => (
+                <div key={group.label} className="dash-alert-group">
+                  <div className="dash-alert-day">{group.label}</div>
+                  {group.alerts.map(alert => {
+                    const device = getDeviceForAlert(alert)
+                    const imei = String(device?.imei || alert.imei || alert.device_id || '')
+                    const deviceLabel = imei.length > 4 ? `Watch …${imei.slice(-4)}` : (device?.device_name || alert.device_name || 'Watch')
+                    const isResolved = (alert?.status || '').toLowerCase() === 'resolved'
+                    const isBusy = busyAlerts.includes(alert.id)
+                    const tone = severityBucket(alert.severity)
+                    const message = alert.message || alert.type || 'Alert trigger'
+                    return (
+                      <article key={alert.id} className={'dash-alert dash-alert--' + tone + (isResolved ? ' is-resolved' : '')}>
+                        <span className="dash-alert-dot" aria-hidden="true" />
+                        <div className="dash-alert-body">
+                          <p className="dash-alert-msg" title={message}>{message}</p>
+                          <div className="dash-alert-meta">
+                            <strong>{(alert.severity || 'warning').toUpperCase()}</strong>
+                            <span>·</span>
+                            <time title={formatDate(alert.created_at)}>{formatAlertTime(alert.created_at)}</time>
+                            <span>·</span>
+                            <span title={imei}>{deviceLabel}</span>
+                          </div>
                         </div>
-                      </td>
-                      <td>
-                        <span className={'alert-type-badge ' + sevClass}>
-                          {alertMsg}
-                        </span>
-                      </td>
-                      <td className="text-slate-600 font-mono text-xs">{imei}</td>
-                      <td>
-                        <span className={'severity-pill ' + sevClass}>
-                          {sev || 'warning'}
-                        </span>
-                      </td>
-                      <td className="text-slate-500 text-xs">{formatDate(alert.created_at)}</td>
-                      <td>
-                        <div className="alert-row-actions">
+                        <div className="dash-alert-actions">
                           <button
                             type="button"
-                            className="row-action-btn map"
+                            className="dash-alert-icon-btn"
                             onClick={() => setSelectedAlert(alert)}
-                            title="View GPS alert location"
+                            title="View alert location"
+                            aria-label="View alert location"
                           >
-                            <MapPin size={14} />
-                            Location
+                            <MapPin size={15} />
                           </button>
-
                           {!isResolved && (
                             <button
                               type="button"
-                              className="row-action-btn clear"
+                              className="dash-alert-icon-btn is-resolve"
                               onClick={() => void resolve(alert)}
                               disabled={isBusy}
-                              title="Resolve and acknowledge alert"
+                              title="Resolve alert"
+                              aria-label="Resolve alert"
                             >
-                              {isBusy ? <CircularProgress size={13} /> : <CheckCircle2 size={14} />}
-                              Clear
+                              {isBusy ? <CircularProgress size={12} /> : <CheckCircle2 size={15} />}
                             </button>
                           )}
                         </div>
-                      </td>
-                    </tr>
-                  )
-                })}
+                      </article>
+                    )
+                  })}
+                </div>
+              ))}
 
-                {!loading && alerts.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="alerts-empty-cell">
-                      <CheckCircle2 size={28} className="text-emerald-500 mb-1" />
-                      <div>No active security alerts</div>
-                      <p className="text-xs text-slate-400">All custody tracking perimeters and hardware are secure.</p>
-                    </td>
-                  </tr>
-                )}
+              {!loading && filteredAlerts.length === 0 && (
+                <div className="dash-alerts-empty">
+                  <CheckCircle2 size={26} />
+                  <strong>{alerts.length === 0 ? 'No security alerts' : 'No alerts in this filter'}</strong>
+                  <span>All custody tracking perimeters and hardware are secure.</span>
+                </div>
+              )}
+              {loading && (
+                <div className="dash-alerts-empty"><CircularProgress size={18} /></div>
+              )}
+            </div>
 
-                {loading && (
-                  <tr>
-                    <td colSpan={6} className="alerts-loading-cell">
-                      <CircularProgress size={24} />
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+            <Link to="/admin/alerts" className="dash-alerts-all">
+              View all {alerts.length} alerts <ChevronRight size={15} />
+            </Link>
+          </section>
+        )}
+      />
 
       {/* Alert GPS Location Dialog */}
       <AlertLocationDialog

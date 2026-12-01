@@ -1,22 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
+  IconButton,
+  InputAdornment,
   InputLabel,
   MenuItem,
   Select,
   Stack,
-  Switch,
   TextField,
   Typography,
 } from '@mui/material'
@@ -25,14 +23,18 @@ import {
   BatteryChargingFullOutlined,
   AccessTimeOutlined,
   LocationOnOutlined,
+  MyLocationOutlined,
 } from '@mui/icons-material'
-import { HeartPulse, History, Info, Map, MapPin, Send } from 'lucide-react'
+import { ChevronLeft, ChevronRight, HeartPulse, History, Info, Map, MapPin, Radar, Search as SearchIcon, Send } from 'lucide-react'
+import PageHeader from '../../components/common/PageHeader'
+import { deviceStatusTone, statusClassName, statusLabel } from '../devices/deviceStatus'
 import { useApiData } from '../../hooks/useApiData'
 import { useRealtimeDevices } from '../../hooks/useRealtimeDevices'
 import { mergeDevicesWithFirestore } from '../../lib/firebase'
 import { listDevices, type Device } from '../../services/api'
 import MonitoringMap from './MonitoringMap'
 import type { OpenStreetMapStyle } from './OpenStreetMapView'
+import './monitoring.css'
 
 type MonitoringFeature =
   | 'tracking'
@@ -50,6 +52,128 @@ type MonitoringMapLocation = {
   verified: boolean
 } | null
 
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  return (parts.length === 1 ? parts[0].slice(0, 2) : `${parts[0][0]}${parts[parts.length - 1][0]}`).toUpperCase()
+}
+
+/** "just now", "5m ago", "3h ago", or a date for older timestamps. */
+function relativeTime(value?: string | null): string {
+  if (!value) return 'never'
+  const time = Date.parse(value)
+  if (!Number.isFinite(time)) return 'unknown'
+  const seconds = Math.max(0, Math.round((Date.now() - time) / 1000))
+  if (seconds < 45) return 'just now'
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`
+  return new Date(time).toLocaleDateString([], { day: '2-digit', month: 'short' })
+}
+
+function batteryTone(pct?: number | null): 'good' | 'mid' | 'low' | 'none' {
+  if (pct == null || !Number.isFinite(pct)) return 'none'
+  if (pct < 20) return 'low'
+  if (pct < 50) return 'mid'
+  return 'good'
+}
+
+const PANEL_WIDTH_KEY = 'tg.monitoring.panelWidth'
+const PANEL_DEFAULT_WIDTH = 330
+const PANEL_MIN_WIDTH = 260
+const PANEL_MAX_WIDTH = 640
+
+function clampPanelWidth(width: number): number {
+  return Math.round(Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, width)))
+}
+
+function readPanelWidth(): number {
+  try {
+    const saved = Number(window.localStorage.getItem(PANEL_WIDTH_KEY))
+    return Number.isFinite(saved) && saved > 0 ? clampPanelWidth(saved) : PANEL_DEFAULT_WIDTH
+  } catch {
+    return PANEL_DEFAULT_WIDTH
+  }
+}
+
+function savePanelWidth(width: number) {
+  try {
+    window.localStorage.setItem(PANEL_WIDTH_KEY, String(width))
+  } catch {
+    // Storage unavailable: the width just isn't remembered.
+  }
+}
+
+/** Vertical drag handle that resizes the device panel. Arrow keys nudge, double-click resets. */
+function PanelResizer({ width, onChange }: { width: number; onChange: (width: number) => void }) {
+  const [dragging, setDragging] = useState(false)
+
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    const handle = event.currentTarget
+    const startX = event.clientX
+    const startWidth = width
+    let latest = startWidth
+    handle.setPointerCapture(event.pointerId)
+    setDragging(true)
+    document.body.classList.add('mc-resizing')
+
+    const move = (moveEvent: PointerEvent) => {
+      latest = clampPanelWidth(startWidth + moveEvent.clientX - startX)
+      onChange(latest)
+    }
+    const end = () => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', end)
+      handle.removeEventListener('pointercancel', end)
+      setDragging(false)
+      document.body.classList.remove('mc-resizing')
+      savePanelWidth(latest)
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', end)
+    handle.addEventListener('pointercancel', end)
+  }
+
+  const nudge = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 48 : 16
+    let next: number | null = null
+    if (event.key === 'ArrowLeft') next = width - step
+    else if (event.key === 'ArrowRight') next = width + step
+    else if (event.key === 'Home') next = PANEL_MIN_WIDTH
+    else if (event.key === 'End') next = PANEL_MAX_WIDTH
+    if (next === null) return
+    event.preventDefault()
+    const clamped = clampPanelWidth(next)
+    onChange(clamped)
+    savePanelWidth(clamped)
+  }
+
+  const reset = () => {
+    onChange(PANEL_DEFAULT_WIDTH)
+    savePanelWidth(PANEL_DEFAULT_WIDTH)
+  }
+
+  return (
+    <div
+      className={`mc-resizer${dragging ? ' is-dragging' : ''}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize device panel"
+      aria-valuemin={PANEL_MIN_WIDTH}
+      aria-valuemax={PANEL_MAX_WIDTH}
+      aria-valuenow={width}
+      tabIndex={0}
+      title="Drag to resize · double-click to reset"
+      onPointerDown={startDrag}
+      onKeyDown={nudge}
+      onDoubleClick={reset}
+    >
+      <span className="mc-resizer-grip" aria-hidden="true" />
+    </div>
+  )
+}
+
 export default function LivePeoplePage() {
   const [params] = useSearchParams()
   const [selectedId, setSelectedId] = useState<number | string | null>(() => (params.get('device') ?? null))
@@ -61,10 +185,12 @@ export default function LivePeoplePage() {
   const [search, setSearch] = useState('')
   const [lookup, setLookup] = useState('')
   const [status, setStatus] = useState('All')
-  const [showNames, setShowNames] = useState(false)
+  const showNames = false
   const [aggregate, setAggregate] = useState(true)
-  const [refresh, setRefresh] = useState(true)
+  const refresh = true
   const [page, setPage] = useState(0)
+  const [panelWidth, setPanelWidth] = useState(readPanelWidth)
+  const [focusDeviceRequest, setFocusDeviceRequest] = useState(0)
 
   // Section 3.2.7: Device Instruction state
   const [instructionOpen, setInstructionOpen] = useState(false)
@@ -142,26 +268,6 @@ export default function LivePeoplePage() {
     ? mapLocation
     : null
 
-  const control = {
-    '& .MuiOutlinedInput-root': { borderRadius: 0, font: '14px Arial, sans-serif', bgcolor: 'white' },
-    '& .MuiSelect-select': { py: 1 },
-  }
-
-  const menuProps = {
-    slotProps: {
-      paper: {
-        sx: {
-          borderRadius: 0,
-          '& .MuiMenuItem-root': { fontSize: 14 },
-          '& .MuiMenuItem-root.Mui-selected, & .MuiMenuItem-root.Mui-selected:hover, & .MuiMenuItem-root.Mui-selected.Mui-focusVisible': {
-            bgcolor: '#d9f0ff',
-            color: '#123047',
-          },
-        },
-      },
-    },
-  }
-
   const handleSendCommand = () => {
     if (!instructionDevice) return
     setInstructionLoading(true)
@@ -174,482 +280,409 @@ export default function LivePeoplePage() {
     }, 600)
   }
 
-  const featureTabSx = {
-    flex: { xs: '0 0 156px', md: '1 1 0' },
-    minWidth: { md: 0 },
-    height: 48,
-    px: 1.5,
-    borderRadius: 1,
-    borderBottom: '3px solid transparent',
-    color: '#475569',
-    fontSize: 12,
-    fontWeight: 600,
-    textTransform: 'none' as const,
-    whiteSpace: 'nowrap' as const,
-    '&:hover': { bgcolor: '#f1f7fc' },
-    '& .MuiButton-startIcon': { mr: 0.75 },
-  }
-  const activeFeatureTabSx = {
-    bgcolor: '#eff6ff',
-    color: '#0369a1',
-    borderBottom: '3px solid #0284c7',
-    '&:hover': { bgcolor: '#e0f2fe' },
-  }
+  // Summary figures (display only, same status normalisation as the filter above)
+  const statusCounts = (data ?? []).reduce(
+    (counts, device) => {
+      const normalized = (device?.status || 'offline').toLowerCase().replace(/[_-]/g, ' ')
+      if (normalized === 'online') counts.online += 1
+      else if (['inactive', 'not activated', 'not active'].includes(normalized)) counts.inactive += 1
+      else counts.offline += 1
+      return counts
+    },
+    { online: 0, offline: 0, inactive: 0 },
+  )
+
+  const selectedCoordinates = selected
+    ? selectedMapLocation
+      ? `${selectedMapLocation.latitude.toFixed(4)}, ${selectedMapLocation.longitude.toFixed(4)}`
+      : selected.last_latitude != null && selected.last_longitude != null
+        ? `${selected.last_latitude.toFixed(4)}, ${selected.last_longitude.toFixed(4)}`
+        : 'No GPS Fix'
+    : ''
+
+  const features: { key: MonitoringFeature; label: string; icon: ReactNode; to?: string; onClick?: () => void }[] = [
+    {
+      key: 'tracking',
+      label: 'Real-time Tracking',
+      icon: <MapPin size={15} />,
+      onClick: () => {
+        setActiveFeature('tracking')
+        if (!selected) return
+        setSelectedId(selected.id)
+        setAggregate(false)
+      },
+    },
+    { key: 'history', label: 'Historical Playback', icon: <History size={15} />, to: `/admin/location-history?device=${selected?.id ?? ''}` },
+    { key: 'geofence', label: 'Geo Fence', icon: <Map size={15} />, to: `/admin/geofences?device=${selected?.id ?? ''}` },
+    { key: 'device-info', label: 'Device Info', icon: <Info size={15} />, to: `/admin/device-management?search=${selected?.imei ?? selected?.serial_number ?? selected?.id ?? ''}` },
+    {
+      key: 'instruction',
+      label: 'Device Instruction',
+      icon: <Send size={15} />,
+      onClick: () => {
+        setActiveFeature('instruction')
+        if (!selected) return
+        setInstructionDevice(selected)
+        setInstructionNotice('')
+        setInstructionOpen(true)
+      },
+    },
+    { key: 'health', label: 'Health Data', icon: <HeartPulse size={15} />, to: `/admin/health-data?device=${selected?.id ?? ''}` },
+  ]
+
+  const selectedName = selected ? String(selected.device_name ?? selected.serial_number ?? 'Device') : ''
+  const selectedBattery = selected?.battery_pct ?? null
 
   return (
-    <Stack spacing={0} sx={{ bgcolor: '#fff', minHeight: 'calc(100vh - 180px)', font: '14px Arial, sans-serif' }}>
-      {/* 3.2.1 Monitor Center homepage controls */}
-      <Box
-        component="form"
-        onSubmit={event => {
-          event.preventDefault()
-          setLookup(search.trim())
-          setPage(0)
-        }}
-        sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.5, pb: 1.5, flexWrap: 'wrap', borderBottom: '1px solid #ddd' }}
-      >
-        <TextField
-          select
-          size="small"
-          value={provider}
-          onChange={event => setProvider(event.target.value)}
-          slotProps={{ select: { inputProps: { 'aria-label': 'Map provider' }, MenuProps: menuProps } }}
-          sx={{ ...control, width: 145 }}
-        >
-          <MenuItem value="google">Google Map</MenuItem>
-          <MenuItem value="osm">OpenStreetMap</MenuItem>
-        </TextField>
+    <Box className="mc-page">
+      <PageHeader
+        eyebrow="Live operations"
+        title="Monitoring Center"
+        subtitle="Real-time location, status and remote control for every custody band."
+        icon={<Radar />}
+      />
 
-        <TextField
-          select
-          size="small"
-          value={mapStyle}
-          disabled={provider !== 'osm'}
-          onChange={event => {
-            const value = event.target.value
-            if (value === 'standard' || value === 'humanitarian' || value === 'cycle') setMapStyle(value)
-          }}
-          slotProps={{ select: { inputProps: { 'aria-label': 'OpenStreetMap map style' }, MenuProps: menuProps } }}
-          sx={{ ...control, width: 150 }}
-        >
-          <MenuItem value="standard">Standard</MenuItem>
-          <MenuItem value="humanitarian">Humanitarian</MenuItem>
-          <MenuItem value="cycle">Cycle map</MenuItem>
-        </TextField>
-
-        <TextField
-          select
-          size="small"
-          value={company}
-          onChange={event => {
-            setCompany(event.target.value)
-            setPage(0)
-          }}
-          slotProps={{ select: { inputProps: { 'aria-label': 'Company Name' }, MenuProps: menuProps } }}
-          sx={{ ...control, width: 155 }}
-        >
-          <MenuItem value="">Account / Company</MenuItem>
-          {companies.map(value => (
-            <MenuItem key={value} value={value}>
-              {value}
-            </MenuItem>
-          ))}
-        </TextField>
-
-        <TextField
-          size="small"
-          placeholder="Input IMEI number"
-          value={search}
-          onChange={event => setSearch(event.target.value)}
-          slotProps={{ htmlInput: { 'aria-label': 'IMEI or device name' } }}
-          sx={{ ...control, width: 160 }}
-        />
-
-        <TextField
-          select
-          size="small"
-          value={status}
-          onChange={event => {
-            setStatus(event.target.value)
-            setPage(0)
-          }}
-          slotProps={{ select: { inputProps: { 'aria-label': 'Device connection status' }, MenuProps: menuProps } }}
-          sx={{ ...control, width: 120 }}
-        >
-          {['All', 'Online', 'Offline', 'Not Active'].map(value => (
-            <MenuItem key={value} value={value}>
-              {value}
-            </MenuItem>
-          ))}
-        </TextField>
-
-        <Button
-          type="button"
-          aria-pressed={showNames}
-          onClick={() => setShowNames(!showNames)}
-          sx={{
-            border: '1px solid #ddd',
-            borderRadius: 0,
-            bgcolor: showNames ? '#00998c' : '#eee',
-            color: showNames ? '#fff' : '#555',
-            fontSize: 12,
-            px: 1.5,
-          }}
-        >
-          {showNames ? 'Hide Name' : 'Show Name'}
-        </Button>
-
-        <Button type="submit" variant="contained" disabled={loading} sx={{ bgcolor: '#0284c7', borderRadius: 0.2, ml: 0.5, px: 2 }}>
-          Lookup
-        </Button>
-
-        <Box component="label" sx={{ display: 'flex', alignItems: 'center', pl: 1, bgcolor: '#10b981', borderRadius: 4, color: '#fff', fontSize: 12 }}>
-          Aggregate
-          <Switch size="small" checked={aggregate} onChange={event => setAggregate(event.target.checked)} slotProps={{ input: { 'aria-label': 'Aggregate device locations' } }} />
-        </Box>
-
-        <Box
-          component="label"
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            bgcolor: refresh ? '#10b981' : '#f4f4f4',
-            borderRadius: 4,
-            color: refresh ? '#fff' : '#888',
-            fontSize: 12,
-          }}
-        >
-          <Switch size="small" checked={refresh} onChange={event => setRefresh(event.target.checked)} slotProps={{ input: { 'aria-label': 'Automatically refresh devices' } }} />
-          Refresh {refresh ? 'On' : 'Off'}
-        </Box>
+      <Box component="nav" aria-label="Monitoring Center features" className="mc-tabs mc-tabs--page">
+        {features.map(feature => feature.to ? (
+          <Button
+            key={feature.key}
+            component={Link}
+            to={feature.to}
+            aria-pressed={activeFeature === feature.key}
+            disabled={!selected}
+            onClick={() => setActiveFeature(feature.key)}
+            startIcon={feature.icon}
+          >
+            {feature.label}
+          </Button>
+        ) : (
+          <Button
+            key={feature.key}
+            aria-pressed={activeFeature === feature.key}
+            disabled={!selected}
+            onClick={feature.onClick}
+            startIcon={feature.icon}
+          >
+            {feature.label}
+          </Button>
+        ))}
       </Box>
 
       {error && <Alert severity="error">{error}</Alert>}
 
-      <Box
-        component="nav"
-        aria-label="Monitoring Center features"
-        sx={{
-          mx: 0.5,
-          mt: 0.75,
-          mb: 0.75,
-          p: 0.5,
-          overflowX: 'auto',
-          border: '1px solid #e2e8f0',
-          borderRadius: 1.5,
-          bgcolor: '#fff',
-          scrollbarWidth: 'thin',
-        }}
-      >
-        <Box sx={{ display: 'flex', gap: 0.5, minWidth: { xs: 'max-content', md: '100%' } }}>
-          <Button
-            aria-pressed={activeFeature === 'tracking'}
-            disabled={!selected}
-            onClick={() => {
-              setActiveFeature('tracking')
-              if (!selected) return
-              setSelectedId(selected.id)
-              setAggregate(false)
-            }}
-            startIcon={<MapPin size={17} />}
-            sx={{
-              ...featureTabSx,
-              ...(activeFeature === 'tracking' ? activeFeatureTabSx : {}),
-            }}
-          >
-            Real-time Tracking
-          </Button>
-          <Button
-            component={Link}
-            to={`/admin/location-history?device=${selected?.id ?? ''}`}
-            aria-pressed={activeFeature === 'history'}
-            disabled={!selected}
-            onClick={() => setActiveFeature('history')}
-            startIcon={<History size={17} />}
-            sx={{
-              ...featureTabSx,
-              ...(activeFeature === 'history' ? activeFeatureTabSx : {}),
-            }}
-          >
-            Historical Playback
-          </Button>
-          <Button
-            component={Link}
-            to={`/admin/geofences?device=${selected?.id ?? ''}`}
-            aria-pressed={activeFeature === 'geofence'}
-            disabled={!selected}
-            onClick={() => setActiveFeature('geofence')}
-            startIcon={<Map size={17} />}
-            sx={{
-              ...featureTabSx,
-              ...(activeFeature === 'geofence' ? activeFeatureTabSx : {}),
-            }}
-          >
-            Geo Fence
-          </Button>
-          <Button
-            component={Link}
-            to={`/admin/device-management?search=${selected?.imei ?? selected?.serial_number ?? selected?.id ?? ''}`}
-            aria-pressed={activeFeature === 'device-info'}
-            disabled={!selected}
-            onClick={() => setActiveFeature('device-info')}
-            startIcon={<Info size={17} />}
-            sx={{
-              ...featureTabSx,
-              ...(activeFeature === 'device-info' ? activeFeatureTabSx : {}),
-            }}
-          >
-            Device Info
-          </Button>
-          <Button
-            aria-pressed={activeFeature === 'instruction'}
-            disabled={!selected}
-            onClick={() => {
-              setActiveFeature('instruction')
-              if (!selected) return
-              setInstructionDevice(selected)
-              setInstructionNotice('')
-              setInstructionOpen(true)
-            }}
-            startIcon={<Send size={17} />}
-            sx={{
-              ...featureTabSx,
-              ...(activeFeature === 'instruction' ? activeFeatureTabSx : {}),
-            }}
-          >
-            Device Instruction
-          </Button>
-          <Button
-            component={Link}
-            to={`/admin/health-data?device=${selected?.id ?? ''}`}
-            aria-pressed={activeFeature === 'health'}
-            disabled={!selected}
-            onClick={() => setActiveFeature('health')}
-            startIcon={<HeartPulse size={17} />}
-            sx={{
-              ...featureTabSx,
-              ...(activeFeature === 'health' ? activeFeatureTabSx : {}),
-            }}
-          >
-            Health Data
-          </Button>
-        </Box>
-      </Box>
-
-      {/* Main Monitoring Center Content */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '230px minmax(0, 1fr)' }, minHeight: 'max(520px, calc(100dvh - 310px))' }}>
-        {/* Device List Sidebar */}
-        <Box sx={{ borderRight: '1px solid #ddd', minWidth: 0, bgcolor: '#fafafa' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #ddd', p: 1, bgcolor: '#f0f4f8' }}>
-            <Button aria-label="Previous device page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} sx={{ minWidth: 28, p: 0.2 }}>
-              {'<'}
-            </Button>
-            <Box sx={{ bgcolor: '#0284c7', color: 'white', px: 1.5, py: 0.2, fontSize: 13, borderRadius: 0.5, fontWeight: 600 }}>
-              {currentPage + 1} / {pages}
+      <Box className="mc-workspace" style={{ '--mc-panel-w': `${panelWidth}px` } as CSSProperties}>
+        {/* Device List Panel */}
+        <Box component="aside" className="tg-card mc-panel" aria-label="Devices">
+          <Box className="mc-panel-head">
+            <Box>
+              <h2 className="mc-panel-title">
+                Devices <span className="mc-count">{devices.length}</span>
+              </h2>
+              <p className="mc-panel-sub">
+                {statusCounts.online} online{status !== 'All' ? ` · showing ${status.toLowerCase()}` : ''}
+              </p>
             </Box>
-            <Button aria-label="Next device page" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)} sx={{ minWidth: 28, p: 0.2 }}>
-              {'>'}
-            </Button>
           </Box>
 
-          <Box sx={{ maxHeight: 'calc(100vh - 360px)', overflowY: 'auto' }}>
+          {/* 3.2.1 Monitor Center homepage controls */}
+          <Box
+            component="form"
+            className="mc-panel-filters"
+            onSubmit={event => {
+              event.preventDefault()
+              setLookup(search.trim())
+              setPage(0)
+            }}
+          >
+            <Box className="mc-search">
+              <TextField
+                size="small"
+                placeholder="Search IMEI or name"
+                value={search}
+                onChange={event => setSearch(event.target.value)}
+                fullWidth
+                slotProps={{
+                  htmlInput: { 'aria-label': 'IMEI or device name' },
+                  input: { startAdornment: <InputAdornment position="start"><SearchIcon size={15} /></InputAdornment> },
+                }}
+              />
+              <Button type="submit" variant="contained" disabled={loading} disableElevation className="mc-search-btn">
+                Lookup
+              </Button>
+            </Box>
+            <Box className="mc-filter-row">
+            <TextField
+              select
+              size="small"
+              fullWidth
+              value={company}
+              onChange={event => {
+                setCompany(event.target.value)
+                setPage(0)
+              }}
+              slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': 'Company Name' } } }}
+            >
+              <MenuItem value="">All accounts / companies</MenuItem>
+              {companies.map(value => (
+                <MenuItem key={value} value={value}>
+                  {value}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              select
+              size="small"
+              fullWidth
+              value={status}
+              onChange={event => {
+                setStatus(event.target.value)
+                setPage(0)
+              }}
+              slotProps={{ select: { inputProps: { 'aria-label': 'Device connection status' } } }}
+            >
+              {['All', 'Online', 'Offline', 'Not Active'].map(value => (
+                <MenuItem key={value} value={value}>
+                  {value === 'All' ? 'All statuses' : value}
+                </MenuItem>
+              ))}
+            </TextField>
+            </Box>
+          </Box>
+
+          <Box className="mc-list">
             {devices.slice(currentPage * 20, (currentPage + 1) * 20).map(device => {
               const isSelected = selected?.id === device.id
-              const isOnline = (device?.status || '').toLowerCase() === 'online'
+              const tone = deviceStatusTone(device?.status)
+              const name = String(device.device_name ?? device.serial_number ?? 'Device')
               return (
-                <Box
+                <Button
                   key={device.id}
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    borderBottom: '1px solid #e2e8f0',
-                    px: 1,
-                    py: 0.8,
-                    bgcolor: isSelected ? '#e0f2fe' : '#fff',
-                    transition: 'background-color 0.15s',
-                    '&:hover': { bgcolor: isSelected ? '#e0f2fe' : '#f8fafc' },
-                  }}
+                  onClick={() => setSelectedId(device.id)}
+                  aria-current={isSelected ? 'true' : undefined}
+                  className={`mc-item${isSelected ? ' mc-item--selected' : ''}`}
                 >
-                  <Button
-                    onClick={() => setSelectedId(device.id)}
-                    sx={{
-                      flex: 1,
-                      minWidth: 0,
-                      justifyContent: 'flex-start',
-                      color: isSelected ? '#0369a1' : '#1e293b',
-                      fontWeight: isSelected ? 700 : 500,
-                      fontSize: 13,
-                      textAlign: 'left',
-                      p: 0,
-                    }}
-                    startIcon={
-                      <Box
-                        sx={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: '50%',
-                          bgcolor: isOnline ? '#10b981' : '#94a3b8',
-                          mr: 0.5,
-                        }}
-                      />
-                    }
-                  >
-                    <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {device.device_name ?? device.serial_number}
-                    </Box>
-                  </Button>
-
-                </Box>
+                  <span className="mc-avatar" aria-hidden="true">
+                    {initials(name)}
+                    <span className={`mc-avatar-dot mc-dot--${tone}`} />
+                  </span>
+                  <span className="mc-item-body">
+                    <span className="mc-item-top">
+                      <span className="mc-item-name">{name}</span>
+                      <span className="mc-item-time" title={device.last_seen ? new Date(device.last_seen).toLocaleString() : 'Never seen'}>
+                        {relativeTime(device.last_seen)}
+                      </span>
+                    </span>
+                    <span className="mc-item-meta">
+                      <span className="mc-mono">{device.imei || device.serial_number}</span>
+                      <span className={`mc-battery mc-battery--${batteryTone(device.battery_pct)}`} title="Battery">
+                        <BatteryChargingFullOutlined sx={{ fontSize: 12 }} />
+                        {device.battery_pct != null ? `${device.battery_pct}%` : '—'}
+                      </span>
+                    </span>
+                  </span>
+                </Button>
               )
             })}
+
+            {!devices.length && (
+              <Box className="tg-empty">
+                <span className="tg-empty-icon"><MapPin size={22} /></span>
+                <span className="tg-empty-title">{loading ? 'Loading...' : 'No Data'}</span>
+                {!loading && <span className="tg-empty-text">No devices match the current filters.</span>}
+              </Box>
+            )}
           </Box>
 
-          {!devices.length && (
-            <Typography sx={{ textAlign: 'center', color: '#999', mt: 12, fontSize: 14 }}>
-              {loading ? 'Loading...' : 'No Data'}
-            </Typography>
-          )}
+          <Box className="mc-panel-footer">
+            <span>
+              {devices.length ? `${currentPage * 20 + 1}–${Math.min((currentPage + 1) * 20, devices.length)} of ${devices.length}` : '0 devices'}
+            </span>
+            <span className="mc-pager">
+              <IconButton size="small" aria-label="Previous device page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+                <ChevronLeft size={16} />
+              </IconButton>
+              <span className="mc-pager-label">{currentPage + 1} / {pages}</span>
+              <IconButton size="small" aria-label="Next device page" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>
+                <ChevronRight size={16} />
+              </IconButton>
+            </span>
+          </Box>
         </Box>
 
-        {/* Map Container */}
-        <Box sx={{ position: 'relative', height: '100%', minHeight: 'max(520px, calc(100dvh - 310px))', minWidth: 0 }}>
-          <MonitoringMap
-            devices={devices}
-            selectedId={selected?.id ?? null}
-            onSelectedLocationChange={handleSelectedLocationChange}
-            showNames={showNames}
-            aggregate={aggregate}
-            provider={provider}
-            mapStyle={mapStyle}
-          />
+        <PanelResizer width={panelWidth} onChange={setPanelWidth} />
 
+        {/* Map Card */}
+        <Box component="section" className="tg-card mc-map-card" aria-label="Live map">
           {/* 3.2.1 ⑦ Showing the selected device information */}
-          {selected && (
-            <Card
-              sx={{
-                position: 'absolute',
-                bottom: 12,
-                left: 12,
-                right: 12,
-                maxWidth: 820,
-                bgcolor: 'rgba(255, 255, 255, 0.95)',
-                backdropFilter: 'blur(8px)',
-                boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
-                border: '1px solid #cbd5e1',
-                borderRadius: 1.5,
-                zIndex: 400,
-              }}
-            >
-              <CardContent sx={{ py: 1.2, px: 2, '&:last-child': { pb: 1.2 } }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                    <Typography sx={{ fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
-                      {selected.device_name ?? selected.serial_number}
-                    </Typography>
-                    <Chip
-                      size="small"
-                      label={(selected.status || 'Offline').toUpperCase()}
-                      sx={{
-                        fontWeight: 700,
-                        fontSize: 11,
-                        bgcolor: (selected.status || '').toLowerCase() === 'online' ? '#dcfce7' : '#f1f5f9',
-                        color: (selected.status || '').toLowerCase() === 'online' ? '#166534' : '#475569',
-                      }}
-                    />
-                    <Chip size="small" variant="outlined" label={selected.device_model || 'C05 Watch'} sx={{ fontSize: 11 }} />
+          <Box className="mc-selected">
+            {selected ? (
+              <>
+                <Box className="mc-selected-head">
+                  <span className="mc-avatar mc-avatar--lg" aria-hidden="true">
+                    {initials(selectedName)}
+                    <span className={`mc-avatar-dot mc-dot--${deviceStatusTone(selected.status)}`} />
+                  </span>
+                  <Box className="mc-selected-id">
+                    <Box className="mc-selected-title">
+                      <span className="mc-selected-name">{selectedName}</span>
+                      <span className={statusClassName(selected.status)}>{statusLabel(selected.status)}</span>
+                      <span className="mc-model">{selected.device_model || 'C05 Watch'}</span>
+                    </Box>
+                    <span className="mc-selected-sub">
+                      Last update {relativeTime(selected.last_seen)}
+                      {selected.last_seen ? ` · ${new Date(selected.last_seen).toLocaleString()}` : ''}
+                    </span>
                   </Box>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    className="mc-focus-btn"
+                    startIcon={<MyLocationOutlined />}
+                    disabled={!selectedMapLocation}
+                    title={selectedMapLocation ? 'Centre the map on this device' : 'No location available for this device yet'}
+                    onClick={() => setFocusDeviceRequest(request => request + 1)}
+                  >
+                    Focus device
+                  </Button>
+                </Box>
 
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: 12, color: '#334155', flexWrap: 'wrap' }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <Typography component="span" sx={{ color: '#64748b', fontSize: 12 }}>IMEI:</Typography>
-                      <Typography component="span" sx={{ fontFamily: 'monospace', fontWeight: 600, fontSize: 12 }}>
-                        {selected.imei || selected.serial_number}
-                      </Typography>
-                    </Box>
-
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <Typography component="span" sx={{ color: '#64748b', fontSize: 12 }}>Belongs:</Typography>
-                      <Typography component="span" sx={{ fontWeight: 600, fontSize: 12 }}>
-                        {selected.company || 'TrackGuard 360'}
-                      </Typography>
-                    </Box>
-
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <BatteryChargingFullOutlined sx={{ fontSize: 16, color: '#10b981' }} />
-                      <Typography component="span" sx={{ fontWeight: 600, fontSize: 12 }}>
-                        {selected.battery_pct != null ? `${selected.battery_pct}%` : '—'}
-                      </Typography>
-                    </Box>
-
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <LocationOnOutlined sx={{ fontSize: 16, color: '#0284c7' }} />
-                      <Typography component="span" sx={{ fontSize: 12, fontFamily: 'monospace' }}>
-                        {selectedMapLocation
-                          ? `${selectedMapLocation.latitude.toFixed(4)}, ${selectedMapLocation.longitude.toFixed(4)}`
-                          : selected.last_latitude != null && selected.last_longitude != null
-                            ? `${selected.last_latitude.toFixed(4)}, ${selected.last_longitude.toFixed(4)}`
-                          : 'No GPS Fix'}
-                      </Typography>
-                    </Box>
-
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <AccessTimeOutlined sx={{ fontSize: 15, color: '#64748b' }} />
-                      <Typography component="span" sx={{ color: '#64748b', fontSize: 11 }}>
-                        {selected.last_seen ? new Date(selected.last_seen).toLocaleTimeString() : 'N/A'}
-                      </Typography>
-                    </Box>
+                <Box className="mc-stats">
+                  <Box className="mc-stat">
+                    <span className="mc-stat-label">IMEI</span>
+                    <span className="mc-stat-value mc-mono">{selected.imei || selected.serial_number}</span>
+                  </Box>
+                  <Box className="mc-stat">
+                    <span className="mc-stat-label">Account</span>
+                    <span className="mc-stat-value">{selected.company || 'TrackGuard 360'}</span>
+                  </Box>
+                  <Box className="mc-stat">
+                    <span className="mc-stat-label">Battery</span>
+                    <span className="mc-stat-value">
+                      <BatteryChargingFullOutlined sx={{ fontSize: 15 }} className={`mc-battery-icon mc-battery--${batteryTone(selectedBattery)}`} />
+                      {selectedBattery != null ? `${selectedBattery}%` : '—'}
+                    </span>
+                    <span className={`mc-meter mc-battery--${batteryTone(selectedBattery)}`} aria-hidden="true">
+                      <span style={{ width: `${Math.max(0, Math.min(100, selectedBattery ?? 0))}%` }} />
+                    </span>
+                  </Box>
+                  <Box className="mc-stat">
+                    <span className="mc-stat-label">Location</span>
+                    <span className="mc-stat-value">
+                      <LocationOnOutlined sx={{ fontSize: 15, color: 'var(--tg-primary)' }} />
+                      <span className="mc-mono">{selectedCoordinates}</span>
+                    </span>
+                  </Box>
+                  <Box className="mc-stat">
+                    <span className="mc-stat-label">Last seen</span>
+                    <span className="mc-stat-value">
+                      <AccessTimeOutlined sx={{ fontSize: 14, color: 'var(--tg-text-muted)' }} />
+                      {selected.last_seen ? new Date(selected.last_seen).toLocaleTimeString() : 'N/A'}
+                    </span>
                   </Box>
                 </Box>
-              </CardContent>
-            </Card>
-          )}
+              </>
+            ) : (
+              <Box className="mc-selected-head">
+                <span className="mc-avatar mc-avatar--lg mc-avatar--empty" aria-hidden="true"><MapPin size={18} /></span>
+                <Box className="mc-selected-id">
+                  <span className="mc-selected-name">No device selected</span>
+                  <span className="mc-selected-sub">Choose a device from the list to track it and unlock device actions.</span>
+                </Box>
+              </Box>
+            )}
+          </Box>
+
+          <Box className="mc-map">
+            <MonitoringMap
+              devices={devices}
+              selectedId={selected?.id ?? null}
+              onSelectedLocationChange={handleSelectedLocationChange}
+              showNames={showNames}
+              aggregate={aggregate}
+              provider={provider}
+              mapStyle={mapStyle}
+              focusRequest={focusDeviceRequest}
+            />
+          </Box>
+
+          <Box className="mc-map-footer">
+            <Box className="mc-legend" aria-label="Map legend">
+              <span><span className="mc-legend-dot" style={{ background: '#0f9f6e' }} />Live GPS fix</span>
+              <span><span className="mc-legend-dot" style={{ background: '#0b7fc7' }} />Selected</span>
+              <span><span className="mc-legend-dot" style={{ background: '#64748b' }} />Last known</span>
+              <span><span className="mc-legend-dot" style={{ background: '#f59e0b' }} />Unverified</span>
+              <span><span className="mc-legend-line" />Movement trail</span>
+            </Box>
+            <Box className="mc-map-options">
+              <TextField
+                select
+                size="small"
+                value={provider}
+                onChange={event => setProvider(event.target.value)}
+                slotProps={{ select: { inputProps: { 'aria-label': 'Map provider' } } }}
+                sx={{ width: 160 }}
+              >
+                <MenuItem value="google">Google Map</MenuItem>
+                <MenuItem value="osm">OpenStreetMap</MenuItem>
+              </TextField>
+
+              <TextField
+                select
+                size="small"
+                value={mapStyle}
+                disabled={provider !== 'osm'}
+                onChange={event => {
+                  const value = event.target.value
+                  if (value === 'standard' || value === 'humanitarian' || value === 'cycle') setMapStyle(value)
+                }}
+                slotProps={{ select: { inputProps: { 'aria-label': 'OpenStreetMap map style' } } }}
+                sx={{ width: 150 }}
+              >
+                <MenuItem value="standard">Standard</MenuItem>
+                <MenuItem value="humanitarian">Humanitarian</MenuItem>
+                <MenuItem value="cycle">Cycle map</MenuItem>
+              </TextField>
+            </Box>
+          </Box>
         </Box>
       </Box>
 
       {/* 3.2.7 Device Instruction Modal Dialog */}
       <Dialog open={instructionOpen} onClose={() => setInstructionOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ pb: 1, fontWeight: 700, borderBottom: '1px solid #e2e8f0' }}>
+        <DialogTitle>
           Device Instructions / Remote Commands
         </DialogTitle>
-        <DialogContent sx={{ pt: 2.5 }}>
-          <Stack spacing={2.5}>
+        <DialogContent>
+          <Stack spacing={2.5} sx={{ pt: 0.5 }}>
             {instructionNotice && (
-              <Alert severity={instructionNotice.startsWith('Succeed') ? 'success' : 'error'} sx={{ fontSize: 13 }}>
+              <Alert severity={instructionNotice.startsWith('Succeed') ? 'success' : 'error'}>
                 {instructionNotice}
               </Alert>
             )}
 
             {/* ① Selected device model and IMEI number */}
-            <Box sx={{ p: 2, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 1 }}>
-              <Typography variant="body2" sx={{ color: '#64748b', mb: 0.5 }}>
+            <Box sx={{ p: 2, bgcolor: 'var(--tg-surface-muted)', border: '1px solid var(--tg-border)', borderRadius: 2 }}>
+              <Typography variant="body2" sx={{ color: 'text.secondary', mb: 1, fontWeight: 600 }}>
                 Target Device Information:
               </Typography>
               <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
                 <Box>
-                  <Typography variant="caption" sx={{ color: '#94a3b8' }}>Device Model:</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>Device Model:</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
                     {instructionDevice?.device_model || 'C05 Watch'}
                   </Typography>
                 </Box>
                 <Box>
-                  <Typography variant="caption" sx={{ color: '#94a3b8' }}>IMEI Number:</Typography>
-                  <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>IMEI Number:</Typography>
+                  <Typography variant="body2" sx={{ fontFamily: 'var(--tg-font-mono)', fontWeight: 600 }}>
                     {instructionDevice?.imei || instructionDevice?.serial_number || 'N/A'}
                   </Typography>
                 </Box>
                 <Box>
-                  <Typography variant="caption" sx={{ color: '#94a3b8' }}>Connection Status:</Typography>
-                  <Chip
-                    size="small"
-                    label={(instructionDevice?.status || 'Online').toUpperCase()}
-                    sx={{
-                      height: 20,
-                      fontSize: 10,
-                      fontWeight: 700,
-                      bgcolor: (instructionDevice?.status || '').toLowerCase() === 'online' ? '#dcfce7' : '#f1f5f9',
-                      color: (instructionDevice?.status || '').toLowerCase() === 'online' ? '#166534' : '#475569',
-                    }}
-                  />
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 0.25 }}>Connection Status:</Typography>
+                  <span className={statusClassName(instructionDevice?.status || 'Online')}>
+                    {statusLabel(instructionDevice?.status || 'Online')}
+                  </span>
                 </Box>
               </Box>
             </Box>
@@ -742,8 +775,8 @@ export default function LivePeoplePage() {
           </Stack>
         </DialogContent>
         {/* ④ Click "Send" to release command */}
-        <DialogActions sx={{ p: 2, pt: 1, borderTop: '1px solid #e2e8f0' }}>
-          <Button onClick={() => setInstructionOpen(false)} sx={{ textTransform: 'none' }}>
+        <DialogActions>
+          <Button onClick={() => setInstructionOpen(false)}>
             Close
           </Button>
           <Button
@@ -751,12 +784,11 @@ export default function LivePeoplePage() {
             onClick={handleSendCommand}
             disabled={instructionLoading}
             startIcon={<SendOutlined />}
-            sx={{ bgcolor: '#0284c7', textTransform: 'none', px: 2.5 }}
           >
             {instructionLoading ? 'Sending...' : 'Send Command'}
           </Button>
         </DialogActions>
       </Dialog>
-    </Stack>
+    </Box>
   )
 }
